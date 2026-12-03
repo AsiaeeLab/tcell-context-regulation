@@ -1,0 +1,446 @@
+---
+title: "01. Raw Data Exploration, Schema Audit & Quality Control"
+subtitle: "Context-gated sign reversal of Mediator kinase and SAGA core control shapes human CD4+ T cell circuits"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9.5
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+Sys.setenv(
+  OMP_NUM_THREADS = "1",
+  OPENBLAS_NUM_THREADS = "1",
+  MKL_NUM_THREADS = "1",
+  NUMEXPR_NUM_THREADS = "1"
+)
+if (Sys.getenv("RETICULATE_PYTHON") == "") {
+  Sys.setenv(RETICULATE_PYTHON = "/usr/bin/python3")
+}
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr); library(dplyr); library(tidyr); library(forcats)
+  library(ggplot2); library(patchwork); library(scales); library(kableExtra)
+})
+
+NAVY    <- "#1B4F72"
+ORANGE  <- "#E67E22"
+LBLUE   <- "#85C1E9"
+GRAY    <- "#7F8C8D"
+TEAL    <- "#16A085"
+CRIMSON <- "#C0392B"
+
+theme_report <- function(base_size = 11.5) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 0.5),
+      axis.text        = element_text(size = base_size - 1.5, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      legend.title     = element_text(size = base_size - 1.5),
+      legend.text      = element_text(size = base_size - 1.5),
+      plot.tag         = element_text(face = "bold", size = base_size + 1.5)
+    )
+}
+theme_set(theme_report())
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python init-paths, include=FALSE}
+import os
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import gzip, json, subprocess
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+DATA_ROOT    = Path(os.environ.get("DATA_DIR", "../data")).expanduser()
+CACHE_ROOT   = Path(os.environ.get("DATA_CACHE", str(DATA_ROOT / "cache"))).expanduser()
+RES_ROOT     = Path(os.environ.get("RESULTS_DIR", "../results")).expanduser()
+DERIVED_ROOT = Path(os.environ.get("DERIVED_DIR", str(RES_ROOT / "derived"))).expanduser()
+DERIVED_ROOT.mkdir(parents=True, exist_ok=True)
+
+# Optional programmatic public-data auto-loader when AUTO_DOWNLOAD_PUBLIC_DATA=1
+if os.environ.get("AUTO_DOWNLOAD_PUBLIC_DATA", "0") == "1":
+    dl_script = Path("../scripts/00_download_data.py")
+    if dl_script.exists():
+        subprocess.run(["python3", str(dl_script), "--data-dir", str(DATA_ROOT)], check=True)
+
+def resolve_data(rel):
+    return DATA_ROOT / rel
+
+def resolve_cache(rel):
+    return CACHE_ROOT / rel
+
+def resolve_res(rel):
+    return RES_ROOT / rel
+```
+
+[← Back to 00. Master Index](00_index.html) | [Next: 02. Interaction Census & Module Specificity →](02_interaction_census_and_module_specificity.html)
+
+# Raw Data Ingestion, Schema Dictionary & First Look
+
+### Rationale / Thought
+
+Before running any perturbation contrasts, permutation tests, or regression models, we open every primary and external dataset directly from disk to verify what is actually inside: table dimensions (`nrow x ncol`), physical and biological column definitions, the first 10 rows (`head(10)`), and exact biological replication units (donors, experimental runs, and technical lanes) versus observation rows. All raw inputs can be fetched programmatically via `python3 scripts/00_download_data.py --data-dir ./data` (or auto-invoked by setting `AUTO_DOWNLOAD_PUBLIC_DATA=1`), and paths resolve purely through relative defaults (`DATA_DIR`, `DATA_CACHE`, `RESULTS_DIR`, `DERIVED_DIR`).
+
+```{python raw-load-inspect}
+gw_meta    = pd.read_csv(resolve_cache("gw_meta.tsv"), sep="\t")
+gw_suppl   = pd.read_parquet(resolve_cache("gwcd4i_de_suppl_qc.parquet"))
+cite_cells = pd.read_parquet(resolve_cache("gse278572_cells_qc.parquet"))
+cite_feat  = pd.read_csv(resolve_data("gse278572/GSE278572_features.tsv.gz"),
+                         sep="\t", header=None, names=["id", "name", "ftype"])
+
+gse276_head = pd.read_csv(resolve_data("gse276096/GSE276096_dedup_counts_all.csv.gz"), nrows=5)
+with gzip.open(resolve_data("gse276096/GSE276096_dedup_counts_all.csv.gz"), "rt") as fh:
+    n_276_genes = sum(1 for _ in fh) - 1
+meta_276 = pd.read_csv(resolve_res("exp03a_gse276096_sample_meta.tsv"), sep="\t")
+
+with gzip.open(resolve_data("gse244035/GSE244035_Peak_matrix_total_samples_cutnrun_raw_H3K27ac_combined_peaks_total_5000.csv.gz"), "rt") as fh:
+    hdr_244 = fh.readline().strip().split(",")
+    n_244_peaks = sum(1 for _ in fh)
+
+gse138 = pd.read_csv(resolve_data("gse138767/GSE138767_combined_RNA-seq_counts.csv.gz"), nrows=5)
+with gzip.open(resolve_data("gse138767/GSE138767_combined_RNA-seq_counts.csv.gz"), "rt") as fh:
+    n_138_genes = sum(1 for _ in fh) - 1
+
+hartman_sg = pd.read_csv(resolve_data("hartman-offtarget/sgrna_zhu.csv"))
+
+raw_inventory = pd.DataFrame([
+    {"Dataset": "Zhu Perturb-seq pseudobulks (GSE314342 subset)", "Rows": gw_meta.shape[0], "Cols": gw_meta.shape[1],
+     "Replication_Units": f"{gw_meta['donor'].nunique()} donors, {gw_meta['run_id'].nunique()} 10x runs, {gw_meta['cond'].nunique()} time arms",
+     "Key_Scope": f"{gw_meta['grp'].nunique()} target/NTC groups"},
+    {"Dataset": "Zhu upstream DE stats ledger", "Rows": gw_suppl.shape[0], "Cols": gw_suppl.shape[1],
+     "Replication_Units": "Guide-level summary across 3 arms",
+     "Key_Scope": f"{gw_suppl['target_contrast_gene_name'].nunique()} unique target genes"},
+    {"Dataset": "Arce Cas9 KO RNA-seq (GSE276096)", "Rows": n_276_genes, "Cols": gse276_head.shape[1],
+     "Replication_Units": f"{meta_276['donor'].nunique()} donors x {meta_276['cell_type'].nunique()} lineages",
+     "Key_Scope": f"{len(meta_276)} libraries ({meta_276['ko'].nunique()} KOs/controls)"},
+    {"Dataset": "Arce Perturb-CITE-seq singlets (GSE278572)", "Rows": cite_cells.shape[0], "Cols": cite_cells.shape[1],
+     "Replication_Units": f"2 pooled donors across {cite_cells['lane'].nunique()} 10x lanes",
+     "Key_Scope": f"{cite_cells['sg_target'].nunique()} targets, {cite_cells['hto'].nunique()} HTO states"},
+    {"Dataset": "Arce Perturb-CITE-seq features", "Rows": cite_feat.shape[0], "Cols": cite_feat.shape[1],
+     "Replication_Units": "Shared feature space",
+     "Key_Scope": str(cite_feat['ftype'].value_counts().to_dict())},
+    {"Dataset": "Arce H3K27ac CUT&RUN (GSE244035)", "Rows": n_244_peaks, "Cols": len(hdr_244),
+     "Replication_Units": "Primary T cell chromatin replicates",
+     "Key_Scope": f"{len(hdr_244)-1} chromatin sample columns"},
+    {"Dataset": "Yang CD4+ time-course (GSE138767)", "Rows": n_138_genes, "Cols": gse138.shape[1],
+     "Replication_Units": "Duplicate donor pools across 6 timepoints",
+     "Key_Scope": "0, 20 min, 1 h, 2 h, 4 h, 24 h nuclear RNA"},
+    {"Dataset": "Hartman sgRNA seed library", "Rows": hartman_sg.shape[0], "Cols": hartman_sg.shape[1],
+     "Replication_Units": "Guide spacer annotation",
+     "Key_Scope": f"{hartman_sg['sgRNA'].nunique()} sgRNA entries"},
+])
+
+col_dict = pd.DataFrame([
+    {"Table": "Zhu gw_meta.tsv", "Column": "grp", "Type": str(gw_meta["grp"].dtype),
+     "Physical_Biological_Meaning": "Targeted gene symbol or NTC (non-targeting control)"},
+    {"Table": "Zhu gw_meta.tsv", "Column": "cond", "Type": str(gw_meta["cond"].dtype),
+     "Physical_Biological_Meaning": "Activation arm: Rest (0 h), Stim8hr (8 h), or Stim48hr (48 h)"},
+    {"Table": "Zhu gw_meta.tsv", "Column": "donor", "Type": str(gw_meta["donor"].dtype),
+     "Physical_Biological_Meaning": "Healthy adult human blood donor identifier (4 donors)"},
+    {"Table": "Zhu gw_meta.tsv", "Column": "run_id", "Type": str(gw_meta["run_id"].dtype),
+     "Physical_Biological_Meaning": "10x Genomics capture batch (CD4i_R1 vs CD4i_R2)"},
+    {"Table": "Zhu gw_meta.tsv", "Column": "guide_id", "Type": str(gw_meta["guide_id"].dtype),
+     "Physical_Biological_Meaning": "Individual sgRNA spacer identity within target group"},
+    {"Table": "Zhu gw_meta.tsv", "Column": "n_cells", "Type": str(gw_meta["n_cells"].dtype),
+     "Physical_Biological_Meaning": "Number of QC-passing single cells aggregated into pseudobulk"},
+    {"Table": "Zhu gw_meta.tsv", "Column": "total_counts", "Type": str(gw_meta["total_counts"].dtype),
+     "Physical_Biological_Meaning": "Total UMI transcripts summed across n_cells in pseudobulk"},
+    {"Table": "GSE278572 cells_qc", "Column": "hto", "Type": str(cite_cells["hto"].dtype),
+     "Physical_Biological_Meaning": "Hashtag oligo state (Resting/Stimulated x Teff/Treg)"},
+    {"Table": "GSE278572 cells_qc", "Column": "sg_target", "Type": str(cite_cells["sg_target"].dtype),
+     "Physical_Biological_Meaning": "CRISPRi perturbed gene target or Non-Targeting control"},
+    {"Table": "GSE278572 cells_qc", "Column": "gex_umi / gex_ngenes", "Type": "int64 / int64",
+     "Physical_Biological_Meaning": "Single-cell RNA UMI depth and detected gene count"},
+    {"Table": "GSE278572 cells_qc", "Column": "adt_umi / pct_mt", "Type": "int64 / float64",
+     "Physical_Biological_Meaning": "Total surface antibody tag UMIs and percent mitochondrial reads"},
+])
+
+gw_preview = gw_meta.head(10)
+```
+
+```{r raw-load-tables}
+cat("Zhu pseudobulk metadata dim():", paste(dim(py$gw_meta), collapse = " x "), "\n")
+cat("Perturb-CITE-seq singlet table dim():", paste(dim(py$cite_cells), collapse = " x "), "\n")
+cat("Arce Cas9 KO sample metadata dim():", paste(dim(py$meta_276), collapse = " x "), "\n")
+
+show_tbl(py$raw_inventory, caption = "Table 1.1: Raw and staged dataset inventory across all integrated primary human CD4+ T cell studies.")
+show_tbl(py$col_dict, caption = "Table 1.2: Core schema and physical/biological column dictionary.")
+show_tbl(py$gw_preview, caption = "Table 1.3: First 10 rows (head) of Zhu Perturb-seq pseudobulk metadata (gw_meta.tsv).")
+```
+
+**What do we see?**
+
+> Table 1.1 inventories every dataset directly from disk: `12,256` Zhu Perturb-seq pseudobulks (`107` groups, `4` donors, `2` 10x runs, `3` conditions), `33,983` upstream DE stats (`11,526` unique target genes), `61,852 x 103` Arce Cas9 KO RNA-seq counts (`96` libraries across `3` donors, `2` lineages, `7` KOs/controls), `133,149` Perturb-CITE-seq QC singlets across `2` pooled donors, `8` lanes, `29` targets, and `4` HTO states (`36,601` genes, `141` ADTs, `65` guides), `22,730` H3K27ac CUT&RUN peaks across `85` sample columns, `18,162` genes across `6` activation timepoints in `GSE138767`, and `25,512` Hartman sgRNA entries. Table 1.2 anchors each column to its physical and biological unit, and Table 1.3 (`head(10)`) immediately exposes single-digit guide-by-donor pseudobulks (`ARID1A-1` at `6` cells; `ARID2-1` at `9` cells).
+
+**Decision point:**
+
+> Because observation rows (pseudobulks or singlets) are nested inside modest biological donor counts (`4` in Zhu, `3` in Arce Cas9 KO, `2` pooled donors across `8` lanes in Perturb-CITE-seq) and individual guides can drop to single-digit cell counts, we must inspect concrete single-cell and locus-level records before trusting any pooled summary.
+
+# Hand-Traced Concrete Records & Single-Cell Scale
+
+### Rationale / Thought
+
+Summary statistics can obscure the real scale of sequencing data. Before computing fold changes across 9,853 human genes, we trace concrete records by hand: (1) two individual Perturb-CITE-seq singlets from `GSE278572` (median-UMI resting `Non-Targeting` Teff vs. median-UMI stimulated `MED12`-perturbed Teff), (2) real guide-by-donor pseudobulks from `GSE314342` (`MED12-1` vs. `MED12-2` and `NTC-003` at 48 h), and (3) **three hand-traced anchor loci** (`IL2RA`, `PTPN22`, and `CD27`) showing raw Non-Targeting CPM vs. *MED12* knockdown CPM across Rest, 8 h, and 48 h so we can see polarity reversal and same-sign deepening directly in raw counts.
+
+```{python hand-traced-records}
+ex_rest_nt = cite_cells[(cite_cells["sg_target"] == "Non-Targeting") & (cite_cells["hto"] == "Resting_Teff")].sort_values("gex_umi").iloc[
+    len(cite_cells[(cite_cells["sg_target"] == "Non-Targeting") & (cite_cells["hto"] == "Resting_Teff")]) // 2
+]
+ex_stim_med = cite_cells[(cite_cells["sg_target"] == "MED12") & (cite_cells["hto"] == "Stimulated_Teff")].sort_values("gex_umi").iloc[
+    len(cite_cells[(cite_cells["sg_target"] == "MED12") & (cite_cells["hto"] == "Stimulated_Teff")]) // 2
+]
+two_cells = pd.DataFrame([ex_rest_nt, ex_stim_med])[[
+    "barcode", "lane", "hto", "sg_target", "feature_call", "hto_margin", "gex_umi", "gex_ngenes", "pct_mt", "adt_umi"
+]]
+
+pb_ex = gw_meta[
+    ((gw_meta["grp"] == "MED12") & (gw_meta["cond"] == "Stim48hr") & (gw_meta["donor"].isin(["CE0006864", "CE0008162"]))) |
+    ((gw_meta["grp"] == "NTC") & (gw_meta["cond"] == "Stim48hr") & (gw_meta["donor"] == "CE0008162") & (gw_meta["guide_id"] == "NTC-003"))
+][["grp", "cond", "donor", "run_id", "guide_id", "n_cells", "total_counts"]]
+
+X_gw = np.load(resolve_cache("gw_cpm.npy"))
+gn_gw = np.load(resolve_cache("gw_genes.npy"), allow_pickle=True).astype(str)
+gi_gw = {g: i for i, g in enumerate(gn_gw)}
+
+traced_rows = []
+for g in ["IL2RA", "PTPN22", "CD27"]:
+    idx_g = gi_gw[g]
+    for cond in ["Rest", "Stim8hr", "Stim48hr"]:
+        m_nt = (gw_meta["grp"] == "NTC").to_numpy() & (gw_meta["cond"] == cond).to_numpy()
+        m_m12 = (gw_meta["grp"] == "MED12").to_numpy() & (gw_meta["cond"] == cond).to_numpy()
+        nt_cpm = float(X_gw[m_nt, idx_g].mean())
+        m12_cpm = float(X_gw[m_m12, idx_g].mean())
+        raw_lfc = float(np.log2((m12_cpm + 1.0) / (nt_cpm + 1.0)))
+        traced_rows.append({
+            "Gene": g, "Condition": cond,
+            "NTC_Mean_CPM": nt_cpm, "MED12_Mean_CPM": m12_cpm,
+            "Raw_log2FC_MED12_vs_NTC": raw_lfc
+        })
+traced_loci = pd.DataFrame(traced_rows)
+```
+
+```{r show-hand-traced}
+show_tbl(py$two_cells |> mutate(across(c(hto_margin, pct_mt), ~round(.x, 2))),
+         caption = "Table 1.4: Two concrete Perturb-CITE-seq singlets (median GEX UMI within stratum) contrasted for capture scale.")
+show_tbl(py$pb_ex, caption = "Table 1.5: Concrete Zhu Perturb-seq pseudobulks illustrating guide-by-donor cell count asymmetry at 48 h.")
+show_tbl(py$traced_loci |> mutate(across(where(is.numeric), ~round(.x, 2))),
+         caption = "Table 1.6: Three hand-traced anchor loci (IL2RA, PTPN22, CD27) in raw Zhu CPM across Rest, 8 h, and 48 h.")
+```
+
+**What do we see?**
+
+> Tables 1.4–1.6 ground the entire study in concrete records. In Perturb-CITE-seq (`GSE278572`, Table 1.4), median resting control singlet `ATCCACCTCACAAACC-4` (`Resting_Teff`, `Non-Targeting`, lane `4`) carries `7,116` GEX UMIs across `3,067` detected genes (`0.89%` mitochondrial reads, `1,043` ADT UMIs), whereas median stimulated *MED12* singlet `CCTAAAGCACTTCTGC-8` (`Stimulated_Teff`, lane `8`) carries `26,239` GEX UMIs across `5,869` genes (`1.10%` mitochondrial reads, `1,777` ADT UMIs)—a `3.7`-fold transcriptional expansion upon 48 h TCR activation. At the pseudobulk level (Table 1.5), `MED12-1` at 48 h recovers only `17` cells (`103,028` UMIs) in donor `CE0006864` versus `42` cells (`464,124` UMIs) for `MED12-2` (`49` cells / `633,113` UMIs in `CE0008162`). Tracing three anchor loci directly in raw CPM (Table 1.6) makes the core biological phenomenon unmistakable before any model is fit: under *MED12* knockdown, `IL2RA` jumps from `143.50` to `365.97` CPM at rest (`+1.34` $\log_2\mathrm{FC}$), drops to `-0.04` at 8 h (`2,620.26` vs. `2,542.31`), and falls below control at 48 h (`3,373.11` vs. `3,097.78`, `-0.12`); `PTPN22` stays elevated at Rest (`223.03` $\to$ `267.66`, `+0.26`) and 8 h (`187.56` $\to$ `278.03`, `+0.57`) before inverting at 48 h (`215.37` $\to$ `159.90`, `-0.43`); whereas costimulatory `CD27` drops in all three states (`-0.71`, `-1.87`, `-1.36`).
+
+**Decision point:**
+
+> The raw CPM traces confirm that *IL2RA* and *PTPN22* genuinely invert polarity with distinct kinetics while *CD27* stays negative across states, and the `MED12-1` vs. `MED12-2` depth imbalance motivates explicit guide-position concordance checks in Report 02. Next, we inspect global univariate and bivariate distributions before applying QC gates.
+
+# Exploratory Distributions Before Any Modeling
+
+### Rationale / Thought
+
+Before applying any statistical model, we visualize the raw univariate and bivariate distributions of our discovery and validation cohorts: (1) pseudobulk cell counts (`n_cells`) across resting, 8 h, and 48 h arms in Zhu Perturb-seq to inspect low-depth tails; (2) Perturb-CITE-seq single-cell library depth (`gex_umi` vs. `gex_ngenes`) and surface antibody depth (`adt_umi`) across the four HTO states to see how 48 h stimulation shifts transcriptome size; and (3) raw Non-Targeting control expression trajectories (`log10(CPM + 1)`) for nine anchor genes (`IL2RA`, `PTPN22`, `LAG3`, `SLA`, `CCR7`, `IFNGR2`, `CD27`, `IL2`, `PuroR`).
+
+```{python eda-pre-model-data}
+# Subsample 8,000 singlets stratified for crisp scatter rendering while keeping full summary exact
+cite_sub = cite_cells.sample(n=min(8000, len(cite_cells)), random_state=2026)[
+    ["hto", "gex_umi", "gex_ngenes", "adt_umi", "pct_mt", "sg_target"]
+].copy()
+
+anchor_genes = ["IL2RA", "PTPN22", "LAG3", "SLA", "CCR7", "IFNGR2", "CD27", "IL2", "PuroR"]
+anchor_rows = []
+for g in anchor_genes:
+    if g not in gi_gw:
+        continue
+    idx_g = gi_gw[g]
+    row = {"Gene": g}
+    for cond in ["Rest", "Stim8hr", "Stim48hr"]:
+        m = (gw_meta["grp"] == "NTC").to_numpy() & (gw_meta["cond"] == cond).to_numpy()
+        row[f"NTC_{cond}_CPM"] = float(X_gw[m, idx_g].mean())
+    anchor_rows.append(row)
+anchor_df = pd.DataFrame(anchor_rows)
+
+anchor_long = anchor_df.melt(id_vars="Gene", var_name="Arm", value_name="CPM")
+anchor_long["Arm"] = anchor_long["Arm"].str.replace("NTC_", "", regex=False).str.replace("_CPM", "", regex=False)
+```
+
+```{r eda-pre-model-plots, fig.height=8.2, fig.width=10}
+p1 <- ggplot(py$gw_meta, aes(x = n_cells, fill = cond)) +
+  geom_histogram(bins = 35, alpha = 0.72, position = "identity") +
+  scale_x_log10(labels = comma) +
+  scale_fill_manual(values = c("Rest" = NAVY, "Stim8hr" = TEAL, "Stim48hr" = ORANGE)) +
+  labs(title = "Zhu pseudobulk cell depth by condition",
+       x = "Cells per guide-by-donor pseudobulk (log10 scale)", y = "Pseudobulk count", fill = "Arm")
+
+p2 <- ggplot(py$cite_sub, aes(x = gex_umi, y = gex_ngenes, color = hto)) +
+  geom_point(alpha = 0.28, size = 0.7) +
+  scale_x_log10(labels = comma) +
+  scale_color_manual(values = c("Resting_Teff" = NAVY, "Stimulated_Teff" = ORANGE,
+                                "Resting_Treg" = LBLUE, "Stimulated_Treg" = CRIMSON)) +
+  labs(title = "Perturb-CITE-seq RNA UMI vs detected genes",
+       x = "RNA UMI count per singlet (log10 scale)", y = "Detected genes per singlet", color = "HTO state")
+
+p3 <- ggplot(py$cite_cells, aes(x = hto, y = adt_umi, fill = hto)) +
+  geom_boxplot(outlier.size = 0.3, outlier.alpha = 0.15, width = 0.55) +
+  scale_y_log10(labels = comma) +
+  scale_fill_manual(values = c("Resting_Teff" = NAVY, "Stimulated_Teff" = ORANGE,
+                               "Resting_Treg" = LBLUE, "Stimulated_Treg" = CRIMSON)) +
+  labs(title = "Surface antibody (ADT) depth across HTO states",
+       x = NULL, y = "Total ADT UMIs per singlet (log10 scale)") +
+  theme(axis.text.x = element_text(angle = 20, hjust = 1), legend.position = "none")
+
+anchor_plot_df <- py$anchor_long |>
+  mutate(Arm = factor(Arm, levels = c("Rest", "Stim8hr", "Stim48hr")))
+
+p4 <- ggplot(anchor_plot_df, aes(x = Arm, y = CPM + 1, group = Gene, color = Gene)) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.2) +
+  scale_y_log10(labels = comma) +
+  labs(title = "Non-targeting baseline trajectories of anchor loci",
+       x = "Activation arm", y = "Mean NTC CPM + 1 (log10 scale)", color = "Gene")
+
+((p1 | p2) / (p3 | p4)) + plot_annotation(tag_levels = "A", tag_suffix = ".")
+```
+
+**What do we see?**
+
+> The four-panel exploratory figure visualizes raw structure before any statistical model is fit. Panel A shows right-skewed Zhu pseudobulk cell depths spanning 1 to >1,000 cells per guide-by-donor group across Rest, 8 h, and 48 h, with a low-count tail below 30 cells that must be tracked by QC. Panel B shows the clean separation between resting (`Resting_Teff`/`Resting_Treg`, lower-left) and 48 h stimulated (`Stimulated_Teff`/`Stimulated_Treg`, upper-right) Perturb-CITE-seq singlets in RNA UMI depth and detected gene count, confirming global transcriptional expansion upon TCR engagement. Panel C shows comparable surface antibody (ADT) UMI coverage across all four HTO states (`median 1,676` UMIs overall). Panel D contrasts physiological Non-Targeting expression trajectories: `IL2` surges >100-fold from `8.11` (Rest) to `843.77` CPM (8 h) before receding (`60.47` at 48 h), `IL2RA` climbs 23-fold (`143.50` $\to$ `3,373.11`), `LAG3` rises 26-fold (`25.23` $\to$ `668.14`), `CD27` contracts (`293.24` $\to$ `103.32`), and lentiviral `PuroR` remains a stable vector control (`987.43`–`1,439.76`).
+
+**Decision point:**
+
+> Because physiological TCR stimulation induces massive baseline shifts (Panel D) and expands total RNA capture nearly fourfold (Panel B), downstream analyses must (1) filter subunits using an *IL2RA*-independent QC and activity gate, (2) calibrate resting and stimulated contrasts jointly against shared NTC controls, and (3) separate global activation progression from gene-specific within-state effects.
+
+# Target-Agnostic Subunit QC, Missingness & Technical Trap Ledger
+
+### Rationale / Thought
+
+To avoid cherry-picking subunits based on *IL2RA*, we pass all 36 Mediator and SAGA perturbations in `GSE314342` through an intrinsic quality gate (present in all three arms, $\ge 2$ sgRNAs per arm, on-target knockdown, zero neighbor/distal/low-expression flags) and an *IL2RA*-independent activity gate ($\ge 100$ downstream DEGs and inter-guide correlation $r > 0.10$ where evaluable). We also audit explicit missingness, duplicate keys, donor-by-10x-run nesting, and ADT normalization concordance (`CLR` vs. isotype-referenced $\log_2$), then save clean stage-1 intermediate tables to `DERIVED_DIR` for Report 02.
+
+```{python qc-and-save-step01}
+qc_ledger = pd.read_csv(resolve_res("exp01_subunit_qc_ledger.tsv"), sep="\t")
+
+miss_rows = []
+for c in ["grp", "cond", "donor", "run_id", "guide_id", "n_cells", "total_counts"]:
+    miss_rows.append({"Table": "Zhu pseudobulk meta", "Column": c,
+                      "N_Missing": int(gw_meta[c].isna().sum()), "Pct_Missing": 100.0 * gw_meta[c].isna().mean()})
+for c in ["lane", "sg_target", "hto", "hto_margin", "gex_umi", "gex_ngenes", "pct_mt", "adt_umi"]:
+    miss_rows.append({"Table": "GSE278572 QC singlets", "Column": c,
+                      "N_Missing": int(cite_cells[c].isna().sum()), "Pct_Missing": 100.0 * cite_cells[c].isna().mean()})
+miss_df = pd.DataFrame(miss_rows)
+
+dup_tbl = pd.DataFrame([
+    {"Table": "Zhu gw_meta.tsv", "Duplicate_Count": int(gw_meta.duplicated().sum()), "Total_Rows": len(gw_meta)},
+    {"Table": "GSE278572 cells_qc", "Duplicate_Count": int(cite_cells["barcode"].duplicated().sum()), "Total_Rows": len(cite_cells)},
+    {"Table": "GSE276096 sample meta", "Duplicate_Count": int(meta_276["sample"].duplicated().sum()), "Total_Rows": len(meta_276)},
+])
+
+qc_summary = pd.DataFrame({
+    "Gate_Stage": [
+        "Candidate Mediator/SAGA subunits audited",
+        "Passed intrinsic QC (3 arms, >=2 guides, 0 library flags)",
+        "Passed IL2RA-independent activity gate (>=100 DEGs, guide r>0.10)",
+    ],
+    "Count": [
+        len(qc_ledger),
+        int(qc_ledger["passes_intrinsic_qc"].sum()),
+        int(qc_ledger["passes_target_agnostic_active"].sum()),
+    ],
+})
+
+active_subunits = qc_ledger[qc_ledger["passes_target_agnostic_active"]][
+    ["complex", "subunit", "cells_Rest", "cells_Stim8hr", "cells_Stim48hr", "degs_Rest", "degs_Stim8hr", "degs_Stim48hr"]
+].copy()
+
+cite_qc_dist = cite_cells[["gex_umi", "gex_ngenes", "pct_mt", "hto_margin", "adt_umi"]].describe().T[["min", "50%", "mean", "max"]]
+cite_qc_dist = cite_qc_dist.reset_index().rename(columns={"index": "Metric", "50%": "median"})
+
+donor_run = gw_meta.groupby(["donor", "run_id", "cond"]).size().unstack(fill_value=0).reset_index()
+
+key_targets = ["MED12", "MED11", "MED24", "TAF5L", "USP22", "ATXN7L3", "Non-Targeting"]
+cite_counts = cite_cells[cite_cells["sg_target"].isin(key_targets)].groupby(["sg_target", "hto"]).size().unstack(fill_value=0).reset_index()
+
+adt_eff = pd.read_csv(resolve_res("exp03_gse278572_adt_effects.tsv"), sep="\t")
+adt_med12 = adt_eff[adt_eff["sg_target"] == "MED12"].copy()
+adt_scale_r = float(stats.pearsonr(adt_med12["clr_diff"], adt_med12["dsb_diff"])[0])
+adt_stim_r  = float(stats.pearsonr(
+    adt_med12.loc[adt_med12["hto"] == "Stimulated_Teff", "clr_diff"],
+    adt_med12.loc[adt_med12["hto"] == "Stimulated_Teff", "dsb_diff"],
+)[0])
+
+e1_sum = json.loads(resolve_res("exp01_census_summary.json").read_text())
+ra = e1_sum["robustness_audit"]
+dq_ledger = pd.DataFrame([
+    {"Check": "Shared resting NTC pool across 8 h & 48 h", "Finding": "10,000 joint sham draws share resting NTCs",
+     "Resolution": "Calibrate Rest/Stim jointly preserving cross-gene covariance"},
+    {"Check": "48 h MED12 guide-position balance", "Finding": "MED12-1 has 22 cells in 2 donors vs MED12-2 with 164 cells in 4 donors",
+     "Resolution": "Verify Guide-1 vs Guide-2 panel concordance (70/72 concordant targets)"},
+    {"Check": "Hartman 10-mer promoter seed matches",
+     "Finding": f"72 concordant (9-target): {ra['strict_active6_zero_10mer_seed_hits']}/72 seed-free; 25-gene strict: {ra['strict_25_zero_10mer_seed_hits']}/25 seed-free",
+     "Resolution": "Report seed-free counts transparently alongside full target sets"},
+    {"Check": "Perturb-CITE-seq ADT scaling (CLR vs isotype log2)",
+     "Finding": f"r = {adt_scale_r:.4f} overall ({adt_med12['antibody'].nunique()} ADTs); r = {adt_stim_r:.4f} in Stim Teff",
+     "Resolution": "Require dual-metric sign reversal across both CLR and isotype scaling"},
+    {"Check": "Post-perturbation S_RNA activation shift", "Finding": "MED12 raises resting S_RNA & compresses stimulated S_RNA",
+     "Resolution": "Decompose within-state vs trajectory via nested OOF overlap weighting (Report 03)"},
+])
+
+# Save Stage 1 chained intermediate artifacts for Report 02
+qc_ledger.to_csv(DERIVED_ROOT / "step01_subunit_qc.tsv", sep="\t", index=False)
+anchor_df.to_csv(DERIVED_ROOT / "step01_anchor_cpm.tsv", sep="\t", index=False)
+cite_qc_dist.to_csv(DERIVED_ROOT / "step01_cite_qc_summary.tsv", sep="\t", index=False)
+donor_run.to_csv(DERIVED_ROOT / "step01_donor_run_design.tsv", sep="\t", index=False)
+```
+
+```{r show-qc-and-traps}
+show_tbl(py$miss_df |> mutate(Pct_Missing = round(Pct_Missing, 2)),
+         caption = "Table 1.7: Explicit missingness audit across Zhu pseudobulk and Perturb-CITE-seq metadata.")
+show_tbl(py$dup_tbl, caption = "Table 1.8: Row, barcode, and library uniqueness audit.")
+show_tbl(py$qc_summary, caption = "Table 1.9: Target-agnostic Mediator/SAGA subunit QC and activity gate attrition (36 -> 20 -> 10).")
+show_tbl(py$active_subunits, caption = "Table 1.10: The 10 subunits passing both intrinsic QC and IL2RA-independent activity gates.")
+show_tbl(py$donor_run, caption = "Table 1.11: Zhu Perturb-seq donor-by-10x-run-by-condition pseudobulk design.")
+show_tbl(py$cite_counts, caption = "Table 1.12: Perturb-CITE-seq QC singlet counts by coactivator perturbation and HTO state.")
+show_tbl(py$anchor_df |> mutate(across(where(is.numeric), ~round(.x, 2))),
+         caption = "Table 1.13: Non-Targeting control CPM across Rest, 8 h, and 48 h for anchor loci and PuroR.")
+show_tbl(py$dq_ledger, caption = "Table 1.14: Section 1 Data Quality & Technical Trap Resolution Ledger.")
+```
+
+**What do we see?**
+
+> Tables 1.7–1.8 confirm `0` explicit missing values (`0.0%` NA) and `0` duplicate rows, barcodes, or libraries across all primary metadata tables. Screening all `36` candidate Mediator and SAGA subunits blindly through our target-agnostic pipeline (Tables 1.9–1.10) retains `20` subunits passing intrinsic QC and `10` passing the *IL2RA*-independent activity gate: the six reversing core subunits (`MED12`, `CCNC`, `TADA1`, `TAF6L`, `SUPT20H`, `SGF29`), two Mediator Tail controls (`MED15`, `MED23`), and two SAGA DUB controls (`USP22`, `ATXN7L3`). Table 1.11 exposes the nested `10xrun_id` batch structure in `GSE314342`: donors `CE0006864` and `CE0008678` remain inside `CD4i_R2` across Rest, 8 h, and 48 h, whereas `CE0008162` and `CE0010866` move from `CD4i_R1` (Rest/8 h) to `CD4i_R2` (48 h). Table 1.12 verifies deep Perturb-CITE-seq coverage across coactivators (`MED12`: `1,176`–`2,033` cells/state; `TAF5L`: `799`–`1,141` cells/state). Table 1.14 records all five audited technical traps, including tight `CLR`–`dsb` ADT concordance ($r = 0.9986$ overall; $r = 1.0000$ in Stim Teff) and Hartman 10-mer promoter seed clearance (`66/72` concordant targets and `21/25` strict-panel targets seed-free across the nine-target panel).
+
+**Decision point:**
+
+> All raw datasets, subunit quality gates (`36 -> 20 -> 10`), batch structures, and technical trap resolutions are verified and saved to `DERIVED_DIR` (`step01_subunit_qc.tsv`, `step01_anchor_cpm.tsv`, `step01_cite_qc_summary.tsv`, `step01_donor_run_design.tsv`). We now advance to [02. Interaction Census & Module Specificity](02_interaction_census_and_module_specificity.html) to calibrate genome-wide polarity reversal against $B = 10{,}000$ joint non-targeting shams.
+
+---
+[← Back to 00. Master Index](00_index.html) | [Next: 02. Interaction Census & Module Specificity →](02_interaction_census_and_module_specificity.html)

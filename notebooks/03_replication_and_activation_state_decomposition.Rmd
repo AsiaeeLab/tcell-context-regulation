@@ -1,0 +1,325 @@
+---
+title: "03. Multi-Cohort Replication & Activation-Score State Decomposition"
+subtitle: "Context-gated sign reversal of Mediator kinase and SAGA core control shapes human CD4+ T cell circuits"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9.5
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+Sys.setenv(
+  OMP_NUM_THREADS = "1",
+  OPENBLAS_NUM_THREADS = "1",
+  MKL_NUM_THREADS = "1",
+  NUMEXPR_NUM_THREADS = "1"
+)
+if (Sys.getenv("RETICULATE_PYTHON") == "") {
+  Sys.setenv(RETICULATE_PYTHON = "/usr/bin/python3")
+}
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr); library(dplyr); library(tidyr); library(forcats)
+  library(ggplot2); library(patchwork); library(scales); library(kableExtra)
+})
+
+NAVY    <- "#1B4F72"
+ORANGE  <- "#E67E22"
+LBLUE   <- "#85C1E9"
+GRAY    <- "#7F8C8D"
+TEAL    <- "#16A085"
+CRIMSON <- "#C0392B"
+
+theme_report <- function(base_size = 11.5) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 0.5),
+      axis.text        = element_text(size = base_size - 1.5, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      legend.title     = element_text(size = base_size - 1.5),
+      legend.text      = element_text(size = base_size - 1.5),
+      plot.tag         = element_text(face = "bold", size = base_size + 1.5)
+    )
+}
+theme_set(theme_report())
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python init-paths, include=FALSE}
+import os
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import json
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+DATA_ROOT    = Path(os.environ.get("DATA_DIR", "../data")).expanduser()
+CACHE_ROOT   = Path(os.environ.get("DATA_CACHE", str(DATA_ROOT / "cache"))).expanduser()
+RES_ROOT     = Path(os.environ.get("RESULTS_DIR", "../results")).expanduser()
+DERIVED_ROOT = Path(os.environ.get("DERIVED_DIR", str(RES_ROOT / "derived"))).expanduser()
+DERIVED_ROOT.mkdir(parents=True, exist_ok=True)
+
+def resolve_cache(rel):
+    return CACHE_ROOT / rel
+
+def resolve_res(rel):
+    return RES_ROOT / rel
+```
+
+[← 02. Interaction Census & Modules](02_interaction_census_and_module_specificity.html) | [00. Master Index](00_index.html) | [Next: 04. Chromatin, TF Relay & Circuits →](04_chromatin_tf_relay_and_effector_circuits.html)
+
+# Multi-Cohort Transcriptomic Replication & Treg Lineage Buffering
+
+### Rationale / Thought
+
+We load the frozen reversing gene set (`step02_reversing_loci.tsv`) exported by Report 02 without any re-selection and evaluate three complementary replication layers in two independent primary human CD4+ T cell studies: (1) arrayed Cas9 ribonucleoprotein knockouts (`GSE276096`, 3 donors, conventional Teff and *FOXP3*$^+$ Treg) and (2) multimodal Zim3-dCas9 Perturb-CITE-seq (`GSE278572`, 133,149 singlets across 2 pooled donors and 8 lanes), which profiles both Mediator (*MED12*, *MED11*, *MED24*) and orthogonal SAGA core (*TAF5L*) alongside SAGA deubiquitinase controls (*USP22*, *ATXN7L3*). We also run formal three-way `Perturbation x Stimulation x Lineage` ($\Delta\Delta = \Delta_{\mathrm{Teff}} - \Delta_{\mathrm{Treg}}$) tests to quantify regulatory T cell buffering.
+
+```{python rep-load}
+step02_loci = pd.read_csv(DERIVED_ROOT / "step02_reversing_loci.tsv", sep="\t")
+assert len(step02_loci) >= 265, "Expected frozen reversing loci from Report 02"
+
+sub276  = pd.read_csv(resolve_res("exp03_gse276096_submodule_summary.tsv"), sep="\t")
+cand276 = pd.read_csv(resolve_res("exp03_gse276096_candidates.tsv"), sep="\t")
+sr278   = pd.read_csv(resolve_res("exp03_gse278572_saga_med_set_replication.tsv"), sep="\t")
+lin_mod = pd.read_csv(resolve_res("exp03_lineage_and_module_tests.tsv"), sep="\t")
+
+set_map = {
+    "strict_25": "25-gene strict panel",
+    "strict_active6": "72 concordant (+->-)",
+    "fdr_p2n": "Dual-BH (+->-)",
+    "fdr_n2p": "Dual-BH (-->+)",
+}
+sr278_disp = sr278[sr278["gene_set"].isin(["strict_25", "strict_active6", "fdr_p2n"])].copy()
+sr278_disp["gene_set"] = sr278_disp["gene_set"].map(set_map)
+sr278_disp = sr278_disp[["cell_type", "coactivator", "gene_set", "n_tested", "mean_rest_lfc", "mean_stim_lfc", "mean_delta", "p_matched_delta_lt", "frac_flip_p2n"]]
+
+cand_med12 = cand276[(cand276["cell_type"] == "Teff") & (cand276["ko"] == "MED12") &
+                     (cand276["gene"].isin(["IL2RA", "PTPN22", "MAP3K8", "MICAL2", "NCOA3", "LAG3", "SLA", "IL2", "CD27"]))][
+    ["gene", "logFC_rest", "PValue_rest", "logFC_stim", "PValue_stim", "logFC_interaction", "PValue_interaction"]
+]
+
+lineage_tests = lin_mod[(lin_mod["test_type"] == "between_lineage_Teff_vs_Treg") & (lin_mod["comparison"].str.contains("MED12|TAF5L")) & (lin_mod["gene_set"].isin(["strict_25", "strict_72", "fdr_p2n"]))][
+    ["cohort", "comparison", "gene_set", "n_units", "delta_a", "delta_b", "diff_a_minus_b", "t_stat", "p_value"]
+].copy()
+```
+
+```{r show-rep-rna, fig.height=6}
+show_tbl(py$sub276 |> select(cell_type, ko, n_tested_25, mean_rest_25, mean_stim_25, mean_int_25, p_matched_int_25, frac_flip_25, mean_int_fdr_p2n, p_matched_int_fdr_p2n) |>
+           mutate(across(where(is.numeric), ~round(.x, 4))),
+         caption = "Table 3.1: Arrayed Cas9 KO replication across Teff and Treg lineages (GSE276096, B=5,000 matched permutations).")
+show_tbl(py$cand_med12 |> mutate(across(c(logFC_rest, logFC_stim, logFC_interaction), ~round(.x, 3)),
+                                 across(c(PValue_rest, PValue_stim, PValue_interaction),
+                                        ~ifelse(.x < 1e-4, formatC(.x, format = "e", digits = 2), as.character(round(.x, 4))))),
+         caption = "Table 3.2: Anchor candidate genes in Arce Cas9 MED12 KO Teff (GSE276096).")
+show_tbl(py$sr278_disp |> mutate(across(where(is.numeric), ~round(.x, 4))),
+         caption = "Table 3.3: Perturb-CITE-seq replication across Mediator and SAGA subunits in Teff and Treg (GSE278572).")
+show_tbl(py$lineage_tests |> mutate(across(where(is.numeric), ~round(.x, 4))),
+         caption = "Table 3.4: Formal three-way Perturbation x Stimulation x Lineage (Teff minus Treg) interaction tests.")
+
+ggplot(py$sub276 |> filter(ko != "AAVS1"), aes(x = mean_int_fdr_p2n, y = reorder(ko, -mean_int_fdr_p2n), fill = cell_type)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_col(position = position_dodge(width = 0.7), width = 0.65) +
+  scale_fill_manual(values = c("Teff" = NAVY, "Treg" = ORANGE)) +
+  labs(title = "Lineage buffering of Dual-BH +->- interaction across Teff vs FOXP3+ Treg (GSE276096)",
+       x = "Mean KO x Stimulation interaction (log2FC)", y = "Deleted Mediator subunit", fill = "Lineage")
+```
+
+**What do we see?**
+
+> Tables 3.1–3.4 and the lineage-buffering bar chart verify out-of-cohort replication across complete Cas9 deletion and single-cell Perturb-CITE-seq. In `GSE276096` Cas9 KO Teff (Tables 3.1–3.2), *MED12* deletion drives outright individual-gene sign flips in `52.0%` (`13/25`) of the 25-gene strict panel ($\Delta = -0.471$, $P = 0.0048$), `39%` (`27/70` expressed) of the 72 concordant targets ($\Delta = -0.418$, $P = 2.0 \times 10^{-4}$), and `41%` (`60/147` expressed) of Dual-BH $+\to-$ loci ($\Delta = -0.370$, $P = 2.0 \times 10^{-4}$), with individual negative interactions across *IL2RA*, *PTPN22*, *MAP3K8*, *MICAL2*, *NCOA3*, *LAG3*, and *SLA*, while paracrine *IL2* drops strictly after stimulation. In Perturb-CITE-seq (`GSE278572`, Table 3.3), both *MED12* ($\Delta = -0.327$, $P = 5.0 \times 10^{-4}$) and orthogonal SAGA core *TAF5L* ($\Delta = -0.058$, $P = 0.0290$ on 25-gene strict; $\Delta = -0.063$, $P = 5.0 \times 10^{-4}$ on 72 concordant) replicate in Teff, whereas SAGA DUB controls (*USP22*, *ATXN7L3*) stay null. Formal three-way `Perturbation x Stimulation x Lineage` tests (Table 3.4) confirm *FOXP3*$^+$ Treg buffering of *MED12* Cas9 KO collapse ($\Delta\Delta = -0.289$ Teff vs. Treg on 72 concordant targets; $-0.254$ on 25-gene strict) and elimination of *TAF5L* collapse in Perturb-CITE-seq Treg.
+
+**Decision point:**
+
+> Transcriptional switching replicates across both complete knockout and partial knockdown and is buffered in Treg cells. Next, we inspect the 130 non-isotype surface antibodies in Perturb-CITE-seq to test whether mRNA reversal reaches the cell surface.
+
+# Surface Proteome Reversal & Scaling Concordance
+
+### Rationale / Thought
+
+Do transcriptional switches translate into physical changes on the T cell plasma membrane? Because partial CRISPRi knockdown during 48 h restimulation can lag protein turnover (notably for surface CD25), we screen all 130 quality-filtered non-isotype surface antibodies in `GSE278572` (excluding 7 isotype controls from the 137-antibody panel) under both centered log-ratio (`CLR`) and isotype-referenced $\log_2$ (`dsb_diff`) normalizations to require dual-metric sign reversal.
+
+```{python surface-adt}
+adt_eff = pd.read_csv(resolve_res("exp03_gse278572_adt_effects.tsv"), sep="\t")
+adt_med12 = adt_eff[adt_eff["sg_target"] == "MED12"].copy()
+
+adt_piv = adt_med12[adt_med12["hto"].isin(["Resting_Teff", "Stimulated_Teff"])].pivot(
+    index="antibody", columns="hto", values=["clr_diff", "dsb_diff"]
+).dropna()
+adt_piv.columns = [f"{a}_{b}" for a, b in adt_piv.columns]
+adt_piv = adt_piv.reset_index()
+adt_piv["clr_shift"] = adt_piv["clr_diff_Stimulated_Teff"] - adt_piv["clr_diff_Resting_Teff"]
+adt_piv["dual_flip_002"] = (
+    (adt_piv["clr_diff_Resting_Teff"] > 0.02) & (adt_piv["clr_diff_Stimulated_Teff"] < -0.02) &
+    (adt_piv["dsb_diff_Resting_Teff"] > 0) & (adt_piv["dsb_diff_Stimulated_Teff"] < 0)
+)
+adt_focus = adt_piv[adt_piv["antibody"].isin([
+    "Hu.CD7", "Hu.CD226_11A8", "Hu.CD272", "Hu.TCR.AB", "Hu.CD48",
+    "Hu.CD134", "Hu.CD122", "Hu.CD319", "Hu.CD11a", "Hu.CD25", "Hu.CD27"
+])].sort_values("clr_shift")
+```
+
+```{r show-adt, fig.height=5.8, fig.width=10}
+show_tbl(py$adt_focus |> select(antibody, clr_diff_Resting_Teff, clr_diff_Stimulated_Teff, clr_shift, dsb_diff_Resting_Teff, dsb_diff_Stimulated_Teff, dual_flip_002) |>
+           mutate(across(where(is.numeric), ~round(.x, 4))),
+         caption = "Table 3.5: Surface antibody reprogramming under MED12 CRISPRi in Perturb-CITE-seq Teff.")
+
+p_adt1 <- ggplot(py$adt_piv, aes(x = clr_diff_Resting_Teff, y = clr_diff_Stimulated_Teff, color = dual_flip_002)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_point(alpha = 0.8, size = 2) +
+  scale_color_manual(values = c("FALSE" = "grey65", "TRUE" = NAVY),
+                     labels = c("FALSE" = "Other ADTs", "TRUE" = "Dual-metric (+->-, |delta|>0.02)")) +
+  labs(title = "Surface proteome shifts across 130 non-isotype ADTs",
+       x = "Resting Teff (delta CLR vs Non-Targeting)", y = "Stimulated Teff (delta CLR vs Non-Targeting)", color = "Class")
+
+p_adt2 <- ggplot(py$adt_piv, aes(x = clr_diff_Stimulated_Teff, y = dsb_diff_Stimulated_Teff)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_point(color = TEAL, alpha = 0.75, size = 1.8) +
+  labs(title = "Stimulated Teff CLR vs isotype-referenced log2",
+       x = "Stimulated delta CLR", y = "Stimulated isotype-referenced log2 (dsb)")
+
+(p_adt1 | p_adt2) + plot_annotation(tag_levels = "A", tag_suffix = ".")
+```
+
+**What do we see?**
+
+> Table 3.5 and Panels A–B extend polarity reversal directly to the T cell surface proteome. Across 130 quality-filtered non-isotype ADTs, `CLR` and isotype-referenced $\log_2$ (`dsb_diff`) normalizations agree closely (Panel B), and five surface receptors—`Hu.CD7` (`+0.1699` $\to$ `-0.2615`), `Hu.CD226_11A8` (`+0.2892` $\to$ `-0.0554`), `Hu.CD272`/BTLA (`+0.0442` $\to$ `-0.0867`), `Hu.TCR.AB` (`+0.0848` $\to$ `-0.0433`), and `Hu.CD48` (`+0.0796` $\to$ `-0.0419`)—flip polarity ($+\to-$) across both scaling metrics (with `Hu.CD11a` reversing on `CLR` alone). Meanwhile, partial CRISPRi leaves surface `Hu.CD25` protein above control at 48 h (`+0.2644` $\to$ `+0.1902`) despite *IL2RA* mRNA decline, and surface `Hu.CD27` remains steadily negative (`-0.1597` $\to$ `-0.1553`).
+
+**Decision point:**
+
+> Both RNA and surface protein exhibit genuine sign reversal, yet *MED12* knockdown also slows overall T cell activation. We must therefore quantify how much of each stimulated contrast tracks global activation progression versus persists at matched single-cell activation states.
+
+# Confounder Discovery: Global Activation Compression & Strictly Nested $S_{\mathrm{RNA}}$ Overlap Weighting
+
+### Rationale / Thought
+
+A crucial alternative hypothesis could explain part or all of the stimulated downregulation: *MED12* knockdown elevates resting activation markers while holding stimulated cells back along the global T cell activation trajectory. We investigate this confounder at two scales:
+
+1. **Gene-by-gene trajectory regression (`GSE314342`):** Regressing genome-wide 48 h context shifts ($\Delta_g$) against physiological TCR induction ($\log_2(\mathrm{Stim}_{48\mathrm{h}}/\mathrm{Rest})$ in controls) via linear OLS and 7-knot cubic B-splines to see how much variance global induction explains and how many Dual-BH $+\to-$ loci exceed smooth-fit expectations ($z_{\mathrm{resid},\Delta} < -2$).
+
+2. **Cell-by-cell strictly nested out-of-fold activation matching (`GSE278572`):** Inside odd- and even-lane folds independently, we select the top 300 non-switching control activation genes and train an $L_2$-regularized classifier separating resting from stimulated `Non-Targeting` Teff cells ($S_{\mathrm{RNA}}$). We inspect the unweighted $S_{\mathrm{RNA}}$ density shift (`SMD` before matching), then apply propensity overlap weighting (`|SMD| <= 0.010`) to quantify descriptive post-perturbation adjusted within-state associations ($\beta_{\mathrm{OW}}$) versus global activation-progression differences ($\mathrm{Total} - \beta_{\mathrm{OW}}$).
+
+```{python trajectory-and-ow}
+e4_sum    = json.loads(resolve_res("exp04_summary.json").read_text())
+traj_df   = pd.read_csv(resolve_res("exp04_gwcd4i_trajectory_compression.tsv"), sep="\t")
+scores_df = pd.read_parquet(resolve_cache("exp04_citeseq_plot_scores.parquet"))
+scores_sub = scores_df[scores_df["sg_target"].isin(["MED12", "Non-Targeting"]) & scores_df["hto"].isin(["Resting_Teff", "Stimulated_Teff"])].copy()
+
+dec_df = pd.read_csv(resolve_res("exp04_citeseq_oob_decomposition.tsv"), sep="\t")
+dec_stim = dec_df[(dec_df["sg_target"] == "MED12") & (dec_df["hto"].isin(["Stimulated_Teff", "Resting_Teff"]))][
+    ["hto", "layer", "feature", "smd_act_before", "smd_act_after_ow", "total_effect",
+     "within_state_ow_effect", "compositional_shift", "frac_within_state", "p_ow"]
+].copy()
+dec_show = dec_stim[(dec_stim["hto"] == "Stimulated_Teff") | (dec_stim["feature"] == "IL2RA")].sort_values(["hto", "within_state_ow_effect"])
+
+# Compute delta linear & spline R^2 directly on traj_df
+y_del = traj_df["delta_dm"].to_numpy()
+x_ind = traj_df["induction"].to_numpy()
+r_lin = float(np.corrcoef(x_ind, y_del)[0, 1])
+r2_delta_lin = r_lin ** 2
+pred_del_sp = (traj_df["pred_stim_spline"] - traj_df["pred_rest_spline"]).to_numpy()
+r2_delta_sp = float(1.0 - np.sum((y_del - pred_del_sp) ** 2) / np.sum((y_del - np.mean(y_del)) ** 2))
+
+traj_plot = traj_df.sample(n=min(3000, len(traj_df)), random_state=2026)[
+    ["gene", "induction", "delta_dm", "in_fdr_p2n", "traj_excess_delta"]
+].copy()
+traj_plot["Group"] = np.where(traj_plot["in_fdr_p2n"] & traj_plot["traj_excess_delta"], "Spline-excess Dual-BH (+->-)",
+                     np.where(traj_plot["in_fdr_p2n"], "Other Dual-BH (+->-)", "Background"))
+
+traj_tbl = pd.DataFrame([
+    {"Cohort / Model": "Zhu 6-subunit core (Delta vs TCR induction linear / spline R^2)",
+     "Value": f"{r2_delta_lin:.3f} / {r2_delta_sp:.3f}"},
+    {"Cohort / Model": "Zhu 6-subunit core (single-arm Rest / Stim48 7-knot B-spline R^2)",
+     "Value": f"{e4_sum['trajectory_compression']['gwcd4i_active6']['r2_rest_spline']:.3f} / {e4_sum['trajectory_compression']['gwcd4i_active6']['r2_stim_spline']:.3f}"},
+    {"Cohort / Model": "Spline-excess loci (z_resid,delta < -2)",
+     "Value": f"{e4_sum['trajectory_compression']['n_gwcd4i_fdr_p2n_traj_excess_delta']}/151 Dual-BH ({e4_sum['trajectory_compression']['n_gwcd4i_strict25_traj_excess_delta']}/25 strict panel)"},
+    {"Cohort / Model": "Strictly nested OOF classifier AUROC (RNA / ADT) & top-300 Jaccard",
+     "Value": f"RNA {e4_sum['citeseq_state_matching']['heldout_rna_act_auroc']:.4f} / ADT {e4_sum['citeseq_state_matching']['heldout_adt_act_auroc']:.4f} (Jaccard {e4_sum['citeseq_state_matching']['top300_fold_jaccard']:.3f})"},
+])
+
+# Save Stage 3 chained intermediate artifact for Report 04
+dec_show.to_csv(DERIVED_ROOT / "step03_ow_decomposition.tsv", sep="\t", index=False)
+step03_meta = {
+    "heldout_rna_auroc": float(e4_sum["citeseq_state_matching"]["heldout_rna_act_auroc"]),
+    "heldout_adt_auroc": float(e4_sum["citeseq_state_matching"]["heldout_adt_act_auroc"]),
+    "top300_fold_jaccard": float(e4_sum["citeseq_state_matching"]["top300_fold_jaccard"]),
+    "n_fdr_p2n_traj_excess": int(e4_sum["trajectory_compression"]["n_gwcd4i_fdr_p2n_traj_excess_delta"]),
+    "r2_delta_lin": r2_delta_lin,
+    "r2_delta_sp": r2_delta_sp,
+}
+(DERIVED_ROOT / "step03_metrics.json").write_text(json.dumps(step03_meta, indent=2))
+```
+
+```{r show-ow, fig.height=8.2, fig.width=10}
+show_tbl(py$traj_tbl, caption = "Table 3.6: Physiological TCR induction curve fits and strictly nested out-of-fold classifier diagnostics.")
+show_tbl(py$dec_show |> mutate(
+           across(c(smd_act_before, smd_act_after_ow, total_effect, within_state_ow_effect, compositional_shift, frac_within_state), ~round(.x, 4)),
+           p_ow = ifelse(p_ow == 0, "0", ifelse(p_ow < 1e-4, formatC(p_ow, format = "e", digits = 2), as.character(round(p_ow, 4))))
+         ),
+         caption = "Table 3.7: Strictly nested OOF S_RNA overlap-weighted decomposition in Perturb-CITE-seq Teff (MED12 vs Non-Targeting).")
+
+p_tr <- ggplot(py$traj_plot, aes(x = induction, y = delta_dm, color = Group)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_point(aes(alpha = Group == "Background"), size = 1.4) +
+  scale_alpha_manual(values = c("TRUE" = 0.2, "FALSE" = 0.85), guide = "none") +
+  scale_color_manual(values = c("Spline-excess Dual-BH (+->-)" = CRIMSON, "Other Dual-BH (+->-)" = LBLUE, "Background" = "grey75")) +
+  labs(title = "Physiological TCR induction vs 6-subunit switching shift",
+       x = "Control physiological induction log2(Stim48h / Rest)", y = "6-subunit context shift Delta (log2FC)", color = NULL)
+
+p_dens <- ggplot(py$scores_sub, aes(x = act_score, fill = sg_target, color = sg_target)) +
+  geom_density(alpha = 0.35, linewidth = 0.8) +
+  facet_wrap(~hto, scales = "free_y") +
+  scale_fill_manual(values = c("MED12" = ORANGE, "Non-Targeting" = NAVY)) +
+  scale_color_manual(values = c("MED12" = ORANGE, "Non-Targeting" = NAVY)) +
+  labs(title = "Unweighted S_RNA distribution shift under MED12 CRISPRi",
+       x = "Out-of-fold logit activation score S_RNA", y = "Density", fill = "Guide", color = "Guide")
+
+p_ow <- ggplot(py$dec_show |> filter(hto == "Stimulated_Teff", layer == "RNA" | feature == "Hu.CD272"),
+               aes(x = within_state_ow_effect, y = reorder(feature, -within_state_ow_effect), fill = p_ow < 0.05)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_col(width = 0.65) +
+  scale_fill_manual(values = c("TRUE" = NAVY, "FALSE" = ORANGE), labels = c("TRUE" = "P_OW < 0.05", "FALSE" = "Attenuated (P_OW >= 0.05)")) +
+  labs(title = "Activation-matched within-state MED12 contrast (Stimulated Teff)",
+       x = "Overlap-weighted contrast beta_OW", y = NULL, fill = NULL)
+
+((p_tr | p_dens) / p_ow) + plot_annotation(tag_levels = "A", tag_suffix = ".")
+```
+
+**What do we see?**
+
+> Tables 3.6–3.7 and Panels A–C resolve the activation-compression confounder cleanly. First, in Zhu Perturb-seq (Table 3.6, Panel A), physiological TCR induction accounts for only `7.0%` of linear variance ($R^2 = 0.070$) and `9.5%` of 7-knot B-spline variance ($R^2 = 0.095$) in genome-wide 6-subunit context shifts ($\Delta$), leaving `58/151` Dual-BH $+\to-$ loci (including *RHOB*, *SLA*, *MICAL2*, *MAP3K8*, *TGFBR2*) far exceeding smooth-fit expectations ($z_{\mathrm{resid},\Delta} < -2$). Second, in Perturb-CITE-seq Teff, the strictly nested out-of-fold activation classifier achieves held-out `AUROC = 0.9959` (RNA; top-300 fold Jaccard `0.835`) and `0.9996` (ADT). Before matching (Panel B), *MED12* knockdown elevates resting $S_{\mathrm{RNA}}$ (`SMD = +0.583`) and compresses stimulated $S_{\mathrm{RNA}}$ (`SMD = -0.343`). Overlap weighting balances activation scores to `|SMD| <= 0.010` (`+0.010` Rest, `+0.003` Stim). At matched activation levels (Table 3.7, Panel C), stimulated *IL2RA* mRNA contrast attenuates by `78.0%` toward zero (from unweighted `Total = -0.1212` to $\beta_{\mathrm{OW}} = -0.0267$, $P_{\mathrm{OW}} = 0.346$; `43.4%` attenuation at rest). Conversely, strong negative within-state associations persist at *MICAL2* (`90.9%` retained, $\beta_{\mathrm{OW}} = -0.3666$, $P = 8.83 \times 10^{-103}$), *CD27* (`100.0%`, `-0.1222`, $P = 8.51 \times 10^{-28}$; ADT `-0.1617`), *NCOA3* (`77.5%`, `-0.0941`, $P = 9.06 \times 10^{-7}$), *SLA* (`120.8%`, `-0.0876`, $P = 1.18 \times 10^{-9}$), *PTPN22* (`78.6%`, `-0.0449`, $P = 0.0091$), `Hu.CD122` (`94.4%`, `-0.0461`, $P = 0.0018$), and surface `Hu.CD272`/BTLA (`94.1%`, `-0.0816`, $P = 1.45 \times 10^{-16}$), whereas *LAG3* mRNA shows an opposite-direction positive association under partial knockdown (`Total = +0.2424`, $\beta_{\mathrm{OW}} = +0.2617$).
+
+**Decision point:**
+
+> Activation matching cleanly separates activation-coupled *IL2RA* attenuation (`78.0%`) from persistent within-state associations at *MICAL2*, *NCOA3*, *SLA*, *PTPN22*, *CD27*, and surface BTLA. Having exported `step03_ow_decomposition.tsv` and `step03_metrics.json` to `DERIVED_DIR`, we advance to [04. Chromatin Remodeling, TF Relay, Effector Circuits & Manuscript Verification](04_chromatin_tf_relay_and_effector_circuits.html).
+
+---
+[← 02. Interaction Census & Modules](02_interaction_census_and_module_specificity.html) | [00. Master Index](00_index.html) | [Next: 04. Chromatin, TF Relay & Circuits →](04_chromatin_tf_relay_and_effector_circuits.html)

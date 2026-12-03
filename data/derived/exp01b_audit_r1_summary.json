@@ -1,0 +1,147 @@
+{
+  "human_9853_summary": {
+    "n_48h_total_features": 9854,
+    "n_48h_human_genes": 9853,
+    "n_8h_total_features": 9725,
+    "n_8h_human_genes": 9724,
+    "puror_48h": [
+      {
+        "gene": "PuroR",
+        "sgnE_lo_dm": -0.3152408943872948,
+        "sgnE_hi_dm": 0.102753399491304,
+        "z_lo_dm": -3.964982608165629,
+        "z_hi_dm": 2.241036234873804,
+        "npos_lo_dm": 1,
+        "npos_hi_dm": 5,
+        "fdr_pos_to_neg": false,
+        "fdr_neg_to_pos": false
+      }
+    ],
+    "strict_p2n_human": 72,
+    "strict_n2p_human": 42,
+    "fdr_p2n_human": 151,
+    "fdr_n2p_human": 114,
+    "iut_composite_fdr05_p2n_human": 60,
+    "iut_composite_fdr05_n2p_human": 24,
+    "iut_composite_fdr05_p2n_strict72_overlap": 34,
+    "iut_composite_fdr05_n2p_strict42_overlap": 13,
+    "practical_p2n_panel05": 72,
+    "practical_n2p_panel05": 40,
+    "practical_p2n_sub02": 53,
+    "practical_n2p_sub02": 26
+  },
+  "provenance": {
+    "n_provenance_rows": 10998,
+    "source_studies": [
+      "Arce_2025",
+      "Yang_2020",
+      "Zhu_2026"
+    ]
+  },
+  "split_donor_selection": {
+    "splits": [
+      {
+        "discovery_donors": "CE0006864,CE0008162",
+        "held_out_donors": "CE0008678,CE0010866",
+        "top10_overlap_with_declared10": 6,
+        "top6_disc": [
+          "MED13L",
+          "TADA2A",
+          "MED30",
+          "TRRAP",
+          "TADA1",
+          "CCNC"
+        ],
+        "top6_overlap_with_ACTIVE6": 2,
+        "held_out_ACTIVE6_strict_p2n": 45,
+        "held_out_ACTIVE6_strict_n2p": 22,
+        "disc_vs_held_delta_pearson": 0.677415258738029
+      },
+      {
+        "discovery_donors": "CE0006864,CE0008678",
+        "held_out_donors": "CE0008162,CE0010866",
+        "top10_overlap_with_declared10": 5,
+        "top6_disc": [
+          "MED13L",
+          "TADA2A",
+          "CDK8",
+          "TRRAP",
+          "MED30",
+          "SUPT20H"
+        ],
+        "top6_overlap_with_ACTIVE6": 1,
+        "held_out_ACTIVE6_strict_p2n": 58,
+        "held_out_ACTIVE6_strict_n2p": 85,
+        "disc_vs_held_delta_pearson": 0.6334350844379951
+      },
+      {
+        "discovery_donors": "CE0006864,CE0010866",
+        "held_out_donors": "CE0008162,CE0008678",
+        "top10_overlap_with_declared10": 6,
+        "top6_disc": [
+          "TRRAP",
+          "SUPT3H",
+          "TADA2A",
+          "MED13L",
+          "TAF6L",
+          "USP22"
+        ],
+        "top6_overlap_with_ACTIVE6": 1,
+        "held_out_ACTIVE6_strict_p2n": 33,
+        "held_out_ACTIVE6_strict_n2p": 15,
+        "disc_vs_held_delta_pearson": 0.7052857036235853
+      },
+      {
+        "discovery_donors": "CE0008162,CE0008678",
+        "held_out_donors": "CE0006864,CE0010866",
+        "top10_overlap_with_declared10": 4,
+        "top6_disc": [
+          "MED13L",
+          "TADA2A",
+          "CDK8",
+          "MED30",
+          "ATXN7L3",
+          "MED20"
+        ],
+        "top6_overlap_with_ACTIVE6": 0,
+        "held_out_ACTIVE6_strict_p2n": 58,
+        "held_out_ACTIVE6_strict_n2p": 35,
+        "disc_vs_held_delta_pearson": 0.7052857036235853
+      },
+      {
+        "discovery_donors": "CE0008162,CE0010866",
+        "held_out_donors": "CE0006864,CE0008678",
+        "top10_overlap_with_declared10": 5,
+        "top6_disc": [
+          "TRRAP",
+          "MED13L",
+          "SUPT3H",
+          "TADA2A",
+          "TAF6L",
+          "MED20"
+        ],
+        "top6_overlap_with_ACTIVE6": 1,
+        "held_out_ACTIVE6_strict_p2n": 26,
+        "held_out_ACTIVE6_strict_n2p": 11,
+        "disc_vs_held_delta_pearson": 0.6334350844379952
+      },
+      {
+        "discovery_donors": "CE0008678,CE0010866",
+        "held_out_donors": "CE0006864,CE0008162",
+        "top10_overlap_with_declared10": 5,
+        "top6_disc": [
+          "MED13L",
+          "TRRAP",
+          "TADA2A",
+          "SUPT3H",
+          "CDK8",
+          "ATXN7L3"
+        ],
+        "top6_overlap_with_ACTIVE6": 0,
+        "held_out_ACTIVE6_strict_p2n": 38,
+        "held_out_ACTIVE6_strict_n2p": 34,
+        "disc_vs_held_delta_pearson": 0.6774152587380291
+      }
+    ]
+  }
+}

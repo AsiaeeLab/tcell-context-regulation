@@ -1,0 +1,32 @@
+# Python caches & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Raw downloaded data & large intermediate binary caches (preserve bundled data/derived/)
+data/*
+!data/derived/
+!data/derived/**
+
+# Regenerable heavy outputs (users rebuild via `make all` or `bash run_all.sh`)
+results/
+tables/
+figures/
+
+# R / RStudio / LaTeX temporary files
+.Rhistory
+.RData
+.Rproj.user/
+*_files/
+*_cache/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.bak

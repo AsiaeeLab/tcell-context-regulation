@@ -1,0 +1,341 @@
+---
+title: "02. Joint Sham-Calibrated Interaction Census & Module Specificity"
+subtitle: "Context-gated sign reversal of Mediator kinase and SAGA core control shapes human CD4+ T cell circuits"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9.5
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+Sys.setenv(
+  OMP_NUM_THREADS = "1",
+  OPENBLAS_NUM_THREADS = "1",
+  MKL_NUM_THREADS = "1",
+  NUMEXPR_NUM_THREADS = "1"
+)
+if (Sys.getenv("RETICULATE_PYTHON") == "") {
+  Sys.setenv(RETICULATE_PYTHON = "/usr/bin/python3")
+}
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr); library(dplyr); library(tidyr); library(forcats)
+  library(ggplot2); library(patchwork); library(scales); library(kableExtra)
+})
+
+NAVY    <- "#1B4F72"
+ORANGE  <- "#E67E22"
+LBLUE   <- "#85C1E9"
+GRAY    <- "#7F8C8D"
+TEAL    <- "#16A085"
+CRIMSON <- "#C0392B"
+
+theme_report <- function(base_size = 11.5) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 0.5),
+      axis.text        = element_text(size = base_size - 1.5, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      legend.title     = element_text(size = base_size - 1.5),
+      legend.text      = element_text(size = base_size - 1.5),
+      plot.tag         = element_text(face = "bold", size = base_size + 1.5)
+    )
+}
+theme_set(theme_report())
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python init-paths, include=FALSE}
+import os
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import json
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+DATA_ROOT    = Path(os.environ.get("DATA_DIR", "../data")).expanduser()
+CACHE_ROOT   = Path(os.environ.get("DATA_CACHE", str(DATA_ROOT / "cache"))).expanduser()
+RES_ROOT     = Path(os.environ.get("RESULTS_DIR", "../results")).expanduser()
+DERIVED_ROOT = Path(os.environ.get("DERIVED_DIR", str(RES_ROOT / "derived"))).expanduser()
+DERIVED_ROOT.mkdir(parents=True, exist_ok=True)
+
+def resolve_res(rel):
+    return RES_ROOT / rel
+```
+
+[← 01. Data Loading & QC](01_data_loading_and_qc.html) | [00. Master Index](00_index.html) | [Next: 03. Replication & State Decomposition →](03_replication_and_activation_state_decomposition.html)
+
+# Loading Stage-1 Artifacts & Genome-Wide Joint Sham Census
+
+### Rationale / Thought
+
+We begin by loading the cleaned subunit QC ledger (`step01_subunit_qc.tsv`) and anchor expression table (`step01_anchor_cpm.tsv`) saved by Report 01. Why can we not simply count genes with opposite-sign $P < 0.05$ in resting and stimulated arms? Because both arms reuse the same non-targeting control (`NTC`) pseudobulks and donor weights, inducing shared-baseline covariance across genes and timepoints. We therefore benchmark every expressed feature ($n = 9{,}853$ human genes plus lentiviral transgene *PuroR*, $9{,}854$ total at 48 h; $n = 9{,}724$ human genes at 8 h) against $B = 10{,}000$ joint full-genome non-targeting sham panels, complemented by an exact composite-null directional intersection--union test (IUT) and practical magnitude floors.
+
+```{python census-load}
+step01_qc = pd.read_csv(DERIVED_ROOT / "step01_subunit_qc.tsv", sep="\t")
+step01_anchors = pd.read_csv(DERIVED_ROOT / "step01_anchor_cpm.tsv", sep="\t")
+assert int(step01_qc["passes_target_agnostic_active"].sum()) == 10, "Expected 10 active subunits from Report 01"
+
+gw48   = pd.read_csv(resolve_res("exp01_genomewide_ACTIVE_6_Rest_vs_Stim48hr.tsv"), sep="\t")
+gw8    = pd.read_csv(resolve_res("exp01_genomewide_ACTIVE_6_Rest_vs_Stim8hr.tsv"), sep="\t")
+e1_sum = json.loads(resolve_res("exp01_census_summary.json").read_text())
+e1b    = json.loads(resolve_res("exp01b_audit_r1_summary.json").read_text())
+
+def _cat(r):
+    if r["gene"] == "PuroR":
+        return "Background"
+    if r["npos_lo_dm"] == 6 and r["npos_hi_dm"] == 0:
+        return "72 concordant (+->-)"
+    if r["npos_lo_dm"] == 0 and r["npos_hi_dm"] == 6:
+        return "42 switchers (-->+)"
+    if r["fdr_pos_to_neg"]:
+        return "Dual-BH (+->-)"
+    if r["fdr_neg_to_pos"]:
+        return "Dual-BH (-->+)"
+    if r["gene"] == "CD27":
+        return "CD27 (state-amplified)"
+    return "Background"
+
+gw48_plot = gw48.copy()
+gw48_plot["Class"] = gw48_plot.apply(_cat, axis=1)
+bg_sub = gw48_plot[gw48_plot["Class"] == "Background"].sample(n=min(2500, (gw48_plot["Class"] == "Background").sum()), random_state=2026)
+fg_sub = gw48_plot[gw48_plot["Class"] != "Background"]
+scatter_48 = pd.concat([bg_sub, fg_sub], ignore_index=True)
+
+c_rows = []
+panel_lbl = {"ACTIVE_6": "Core 6-subunit axis", "HIST_7": "Seven-subunit panel (+CDK8)"}
+for panel in ["ACTIVE_6", "HIST_7"]:
+    for arm in ["Rest_vs_Stim48hr", "Rest_vs_Stim8hr"]:
+        d = e1_sum["panels"][panel]["arms"][arm]
+        jt = d["joint_null_tests"]
+        for crit, lbl in [
+            ("strict_pos_to_neg_dm_floor_0.00", "Strict unanimous DM (+->-)"),
+            ("strict_neg_to_pos_dm_floor_0.00", "Strict unanimous DM (-->+)"),
+            ("calib_pos_to_neg_z_2.0", "Calibrated |z|>2 (+->-)"),
+            ("calib_neg_to_pos_z_2.0", "Calibrated |z|>2 (-->+)"),
+            ("state_amplified_neg_deepening", "State-amplified (zR,zS<-2, zDelta<-3)"),
+        ]:
+            rec = jt[crit]
+            c_rows.append({
+                "Panel": panel_lbl[panel], "Arm": arm, "Criterion": lbl,
+                "K_obs": rec["K_obs"], "E_Kb": rec["E_Kb"],
+                "q99_Kb": rec["q99_Kb"], "Sham_Max": rec["max_Kb"],
+                "P_emp": rec["P_emp"],
+            })
+        c_rows.append({"Panel": panel_lbl[panel], "Arm": arm, "Criterion": "Dual-BH FDR<0.05 (+->-)",
+                       "K_obs": d["fdr_pos_to_neg_count"], "E_Kb": np.nan, "q99_Kb": np.nan, "Sham_Max": np.nan, "P_emp": np.nan})
+        c_rows.append({"Panel": panel_lbl[panel], "Arm": arm, "Criterion": "Dual-BH FDR<0.05 (-->+)",
+                       "K_obs": d["fdr_neg_to_pos_count"], "E_Kb": np.nan, "q99_Kb": np.nan, "Sham_Max": np.nan, "P_emp": np.nan})
+census_tbl = pd.DataFrame(c_rows)
+
+hsum = e1b["human_9853_summary"]
+iut_tbl = pd.DataFrame([
+    {"Audit_Metric": "Expressed human genes at 48 h (excluding PuroR)", "Count": hsum["n_48h_human_genes"], "Notes": f"{hsum['n_48h_total_features']} total features with PuroR"},
+    {"Audit_Metric": "Strict unanimous DM (+->- / -->+) human genes", "Count": f"{hsum['strict_p2n_human']} / {hsum['strict_n2p_human']}", "Notes": "PuroR absent from both sets"},
+    {"Audit_Metric": "Dual-BH FDR<0.05 (+->- / -->+) human genes", "Count": f"{hsum['fdr_p2n_human']} / {hsum['fdr_n2p_human']}", "Notes": "PuroR absent from both sets"},
+    {"Audit_Metric": "Exact composite-null directional IUT FDR<0.05 (+->- / -->+)", "Count": f"{hsum['iut_composite_fdr05_p2n_human']} / {hsum['iut_composite_fdr05_n2p_human']}", "Notes": f"{hsum['iut_composite_fdr05_p2n_strict72_overlap']}/72 and {hsum['iut_composite_fdr05_n2p_strict42_overlap']}/42 overlap strict sets"},
+    {"Audit_Metric": "Practical panel-mean magnitude floor |beta|>=0.05 (+->- / -->+)", "Count": f"{hsum['practical_p2n_panel05']}/72 / {hsum['practical_n2p_panel05']}/42", "Notes": f"All-subunit >=0.02: {hsum['practical_p2n_sub02']}/72 and {hsum['practical_n2p_sub02']}/42"},
+])
+
+# Sham vs observed bar data for Fig 1B analog
+sham_plot_df = census_tbl[(census_tbl["Panel"] == "Core 6-subunit axis") & (census_tbl["Arm"] == "Rest_vs_Stim48hr") & (census_tbl["E_Kb"].notna())].copy()
+```
+
+```{r show-census, fig.height=6.2, fig.width=10}
+show_tbl(py$census_tbl |> mutate(across(c(E_Kb, q99_Kb, P_emp), ~round(.x, 4))),
+         caption = "Table 2.1: Joint full-genome sham-calibrated census across 6-core and 7-subunit panels (B=10,000).")
+show_tbl(py$iut_tbl, caption = "Table 2.2: Human-gene scope (9,853 excluding PuroR), exact composite-null directional IUT, and practical magnitude floors.")
+
+p_sc <- ggplot(py$scatter_48, aes(x = sgnE_lo_dm, y = sgnE_hi_dm, color = Class)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey60") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey60") +
+  geom_point(aes(alpha = Class == "Background"), size = 1.5) +
+  scale_alpha_manual(values = c("TRUE" = 0.25, "FALSE" = 0.85), guide = "none") +
+  scale_color_manual(values = c("72 concordant (+->-)" = NAVY, "Dual-BH (+->-)" = LBLUE,
+                                "42 switchers (-->+)" = ORANGE, "Dual-BH (-->+)" = "#F5B041",
+                                "CD27 (state-amplified)" = CRIMSON, "Background" = "grey75")) +
+  labs(title = "Rest vs 48 h signed mean effects (6-subunit core)",
+       x = "Resting signed mean effect (log2FC)", y = "48 h stimulated signed mean effect (log2FC)")
+
+p_sh <- ggplot(py$sham_plot_df, aes(x = reorder(Criterion, K_obs), y = K_obs)) +
+  geom_col(fill = NAVY, width = 0.6) +
+  geom_point(aes(y = E_Kb), color = GRAY, size = 3) +
+  geom_point(aes(y = Sham_Max), color = CRIMSON, shape = 18, size = 3.5) +
+  coord_flip() +
+  labs(title = "Observed counts vs B=10,000 joint sham max",
+       x = NULL, y = "Feature count (navy bar = obs; red diamond = sham max)")
+
+(p_sc | p_sh) + plot_annotation(tag_levels = "A", tag_suffix = ".")
+```
+
+**What do we see?**
+
+> Tables 2.1–2.2 and Panels A–B establish broad, bidirectional sign reversal across the six-subunit core reversing axis (`MED12`, `CCNC`, `TADA1`, `TAF6L`, `SUPT20H`, `SGF29`). Across `9,853` expressed human genes (`9,854` total features including *PuroR*) at 48 h, all six core subunits invert polarity unanimously across `72` stringently concordant $+\to-$ human targets ($E[K_b] = 1.84$, 99th percentile `7.0`, sham max `21`, $P_{\mathrm{emp}} = 1.0 \times 10^{-4}$) and `42` repression-to-activation ($-\to+$) human switchers ($E[K_b] = 2.48$, 99th percentile `8.0`, sham max `18` [24 in pooled/full], $P_{\mathrm{emp}} = 1.0 \times 10^{-4}$). Broader calibrated $|z| > 2$ thresholding identifies `204` $+\to-$ loci ($E[K_b] = 4.09$, `49.9`-fold excess) and `173` $-\to+$ loci ($E[K_b] = 4.08$, `42.4`-fold excess, both $P_{\mathrm{emp}} = 1.0 \times 10^{-4}$), while Dual-BH ($\mathrm{FDR} < 0.05$ in each arm) yields `151` $+\to-$ and `114` $-\to+$ human genes (*PuroR* is absent from all strict and Dual-BH human sets). Under an exact composite-null directional IUT controlling against any no-reversal hypothesis (Table 2.2), `60` human genes pass $+\to-$ ($\mathrm{FDR}<0.05$; `34/72` strict overlap) and `24` pass $-\to+$ (`13/42` strict overlap), and imposing a practical panel-mean magnitude floor ($|\hat{\beta}_{\mathrm{panel}}| \ge 0.05$) retains `72/72` (`100%`) of $+\to-$ and `40/42` (`95%`) of $-\to+$ strict targets. Early switching already appears by 8 h (`16` strict $+\to-$ loci, $E[K_b] = 1.90$, $P_{\mathrm{emp}} = 2.0 \times 10^{-4}$), adding paralog-buffered *CDK8* shrinks the strict consensus threefold (`25` pooled / `24` donor-matched), and `62` loci exhibit same-sign negative deepening ($E[K_b] = 0.014$, led by *CD27*).
+
+**Decision point:**
+
+> Because observed counts exceed the maximum of $B = 10{,}000$ joint sham draws across every tier and survive exact composite-null directional IUT and magnitude floors, shared-control covariance cannot explain the signal. Next, we test whether donor overfitting, single-guide imbalance, run batching, or promoter off-target seeds could drive these calls.
+
+# Split-Donor Validation, Guide/Run Consistency & Promoter-Seed Audit
+
+### Rationale / Thought
+
+Even a statistically calibrated census could be distorted by (1) in-sample donor overfitting, (2) single-guide dominance (`MED12-1` has 22 cells vs. `MED12-2` 164 cells at 48 h), (3) `10xrun_id` batch shifts, or (4) CRISPRi 3' 10-mer promoter off-target seed matches (Hartman et al., 2026). We test all four systematically: all six balanced 2-versus-2 donor splits, Guide-1 vs. Guide-2 panel means, matched-run donors (`CE0006864` and `CE0008678`), and $\pm 1\,$kb TSS 10-mer seed scans.
+
+```{python robustness-audit}
+ra = e1_sum["robustness_audit"]
+rob_df = pd.read_csv(resolve_res("exp01_donor_and_guide_robustness.tsv"), sep="\t")
+split_df = pd.DataFrame(e1b["split_donor_selection"]["splits"])[[
+    "discovery_donors", "held_out_donors", "disc_vs_held_delta_pearson",
+    "held_out_ACTIVE6_strict_p2n", "held_out_ACTIVE6_strict_n2p"
+]]
+
+rob_summary = pd.DataFrame([
+    {"Technical_Check": "Guide-position panel-mean concordance",
+     "72_Concordant_Targets": f"{ra['strict_active6_both_guides_flip']} / 72",
+     "25_Gene_Strict_Panel": f"{ra['strict_25_both_guides_flip']} / 25"},
+    {"Technical_Check": "Consistent polarity across >=3 of 4 donors",
+     "72_Concordant_Targets": f"{ra['strict_active6_ge3_donors_flip']} / 72",
+     "25_Gene_Strict_Panel": f"{ra['strict_25_ge3_donors_flip']} / 25 ({ra['strict_25_all4_donors_flip']}/25 in 4/4)"},
+    {"Technical_Check": "Matched-run two-donor mean replication (CE0006864, CE0008678)",
+     "72_Concordant_Targets": f"{ra['strict_active6_r2_same_run_flip']} / 72",
+     "25_Gene_Strict_Panel": f"{ra['strict_25_r2_same_run_flip']} / 25"},
+    {"Technical_Check": "Zero Hartman 10-mer promoter seed matches (9-target panel)",
+     "72_Concordant_Targets": f"{ra['strict_active6_zero_10mer_seed_hits']} / 72",
+     "25_Gene_Strict_Panel": f"{ra['strict_25_zero_10mer_seed_hits']} / 25"},
+])
+
+anchors_rob = rob_df[rob_df["gene"].isin(["IL2RA", "LAG3", "PTPN22", "SLA", "CD27", "MICAL2", "NCOA3"])][
+    ["gene", "rest_CE0006864", "stim48_CE0006864", "rest_CE0008162", "stim48_CE0008162",
+     "rest_CE0008678", "stim48_CE0008678", "rest_CE0010866", "stim48_CE0010866", "n_donors_pos_to_neg"]
+]
+```
+
+```{r show-robustness}
+show_tbl(py$rob_summary, caption = "Table 2.3: Technical robustness summary across guides, donors, matched runs, and promoter seed screens.")
+show_tbl(py$split_df |> mutate(disc_vs_held_delta_pearson = round(disc_vs_held_delta_pearson, 3)),
+         caption = "Table 2.4: Six balanced 2-versus-2 split-donor cross-validation checks (genome-wide shift r and held-out strict recovery).")
+show_tbl(py$anchors_rob |> mutate(across(where(is.numeric), ~round(.x, 3))),
+         caption = "Table 2.5: Donor-resolved Rest and 48 h log2FC values for representative anchor loci.")
+```
+
+**What do we see?**
+
+> Tables 2.3–2.5 confirm that reversal survives every technical stress test. Across panel means (Table 2.3), both guide positions flip polarity in `70/72` (`97%`) concordant targets and `25/25` (`100%`) of the 25-gene strict panel; `71/72` (`99%`) and `24/25` (`96%`; `18/25` in all `4/4` donors) flip in $\ge 3$ of `4` donors; `68/72` (`94%`) and `24/25` (`96%`) hold across the two matched-run donors (`CE0006864`, `CE0008678`) processed in identical `CD4i_R2` runs; and `66/72` (`92%`) and `21/25` (`84%`) carry zero Hartman 10-mer promoter seed matches across the nine-target panel. Across all six balanced 2-versus-2 donor splits (Table 2.4), discovery-versus-held-out genome-wide context shifts correlate tightly ($r = 0.633\text{--}0.705$), recovering `26`–`58` strict $+\to-$ and `11`–`85` strict $-\to+$ loci in held-out donors. Table 2.5 illustrates exact 4-donor concordance at anchor loci (`IL2RA`, `PTPN22`, `SLA`, `MICAL2`, `NCOA3`) in contrast to unidirectional `CD27`.
+
+**Decision point:**
+
+> Having ruled out donor overfitting, guide-position artifacts, batch shifts, and promoter seed off-targets, we next ask whether polarity switching is shared across general transcriptional complexes or restricted to specific submodules of Mediator and SAGA.
+
+# Complex Specificity, Module Permutations & Cas9 Structural Gradient
+
+### Rationale / Thought
+
+Is polarity switching a generic consequence of perturbing any transcriptional coactivator complex, or is it localized to specific submodules? We examine all 21 transcriptional subunits passing coverage across seven complexes in `GSE314342`, test 10 functional assemblies via $B = 20{,}000$ within-donor condition-label permutations, inspect genome-wide $\Delta\log_2\mathrm{FC}$ correlations, and test direct donor-paired between-module contrasts ($\Delta\Delta$) across the arrayed Cas9 Mediator knockout series (`GSE276096`). Finally, we export `step02_reversing_loci.tsv` and `step02_census_metrics.json` to `DERIVED_DIR` for Report 03.
+
+```{python module-specificity}
+mod_perm = pd.read_csv(resolve_res("exp02_module_permutation.tsv"), sep="\t")
+sub_prof = pd.read_csv(resolve_res("exp02_subunit_profiles_per_locus.tsv"), sep="\t")
+corr_gw  = pd.read_csv(resolve_res("exp02_subunit_corr_genomewide.tsv"), sep="\t", index_col=0)
+e2_sum   = json.loads(resolve_res("exp02_complex_summary.json").read_text())
+sub276   = pd.read_csv(resolve_res("exp03_gse276096_submodule_summary.tsv"), sep="\t")
+lin_mod  = pd.read_csv(resolve_res("exp03_lineage_and_module_tests.tsv"), sep="\t")
+
+mod_perm_disp = mod_perm.rename(columns={"obs_delta_strict25_mean": "obs_delta_25panel_mean", "perm_p_strict25_mean": "perm_p_25panel_mean"})
+sub_prof_disp = sub_prof[["module", "subunit", "mean_rest_strict25", "mean_48h_strict25", "mean_delta_strict25", "frac_strict25_flip_p2n", "IL2RA_rest", "IL2RA_48h", "PTPN22_rest"]].rename(
+    columns={"mean_rest_strict25": "mean_rest_25panel", "mean_48h_strict25": "mean_48h_25panel",
+             "mean_delta_strict25": "mean_delta_25panel", "frac_strict25_flip_p2n": "frac_25panel_flip"}
+)
+
+teff_grad = sub276[sub276["cell_type"] == "Teff"][
+    ["ko", "n_tested_25", "mean_rest_25", "mean_stim_25", "mean_int_25", "p_matched_int_25", "frac_flip_25", "mean_int_fdr_p2n", "p_matched_int_fdr_p2n"]
+].copy()
+
+cas9_between_mod = lin_mod[(lin_mod["cohort"] == "GSE276096_Cas9_KO") & (lin_mod["test_type"] == "between_module_Teff") & (lin_mod["gene_set"].isin(["strict_25", "strict_72"]))][
+    ["comparison", "gene_set", "n_units", "delta_a", "delta_b", "diff_a_minus_b", "t_stat", "p_value"]
+].copy()
+
+# Save Stage 2 chained intermediate artifacts for Report 03 & Report 04
+reversing_export = gw48[(gw48["gene"] != "PuroR") & ((gw48["npos_lo_dm"] == 6) & (gw48["npos_hi_dm"] == 0) | (gw48["npos_lo_dm"] == 0) & (gw48["npos_hi_dm"] == 6) | gw48["fdr_pos_to_neg"] | gw48["fdr_neg_to_pos"])][
+    ["gene", "sgnE_lo_dm", "sgnE_hi_dm", "delta_dm", "z_lo_dm", "z_hi_dm", "npos_lo_dm", "npos_hi_dm", "fdr_pos_to_neg", "fdr_neg_to_pos"]
+].copy()
+reversing_export.to_csv(DERIVED_ROOT / "step02_reversing_loci.tsv", sep="\t", index=False)
+
+step02_metrics = {
+    "n_48h_human_genes": int(hsum["n_48h_human_genes"]),
+    "strict_p2n_human": int(hsum["strict_p2n_human"]),
+    "strict_n2p_human": int(hsum["strict_n2p_human"]),
+    "fdr_p2n_human": int(hsum["fdr_p2n_human"]),
+    "fdr_n2p_human": int(hsum["fdr_n2p_human"]),
+    "iut_p2n_human": int(hsum["iut_composite_fdr05_p2n_human"]),
+    "iut_n2p_human": int(hsum["iut_composite_fdr05_n2p_human"]),
+    "calib_p2n": int(e1_sum["panels"]["ACTIVE_6"]["arms"]["Rest_vs_Stim48hr"]["joint_null_tests"]["calib_pos_to_neg_z_2.0"]["K_obs"]),
+    "calib_n2p": int(e1_sum["panels"]["ACTIVE_6"]["arms"]["Rest_vs_Stim48hr"]["joint_null_tests"]["calib_neg_to_pos_z_2.0"]["K_obs"]),
+    "state_amp_neg": int(e1_sum["panels"]["ACTIVE_6"]["arms"]["Rest_vs_Stim48hr"]["joint_null_tests"]["state_amplified_neg_deepening"]["K_obs"]),
+}
+(DERIVED_ROOT / "step02_census_metrics.json").write_text(json.dumps(step02_metrics, indent=2))
+```
+
+```{r show-modules, fig.height=6.8, fig.width=10}
+show_tbl(py$mod_perm_disp |> mutate(across(where(is.numeric), ~round(.x, 5))),
+         caption = "Table 2.6: Within-donor condition-label module permutations across 10 transcriptional assemblies (B=20,000).")
+show_tbl(py$sub_prof_disp |> mutate(across(where(is.numeric), ~round(.x, 3))),
+         caption = "Table 2.7: Mean resting, 48 h, and shift profiles across all 21 subunits in Zhu Perturb-seq.")
+show_tbl(py$teff_grad |> mutate(across(where(is.numeric), ~round(.x, 4))),
+         caption = "Table 2.8: Monotonic Mediator structural gradient in Arce Cas9 KO Teff (GSE276096).")
+show_tbl(py$cas9_between_mod |> mutate(across(where(is.numeric), ~round(.x, 4))),
+         caption = "Table 2.9: Direct donor-paired between-module interaction tests (Delta-Delta) in Arce Cas9 KO Teff.")
+
+p_mod <- ggplot(py$mod_perm_disp, aes(x = obs_delta_25panel_mean, y = reorder(module, -obs_delta_25panel_mean), fill = perm_p_25panel_mean < 0.05)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_col(width = 0.68) +
+  scale_fill_manual(values = c("TRUE" = NAVY, "FALSE" = "grey75"), labels = c("FALSE" = "Null (P>=0.05)", "TRUE" = "Significant (P<0.05)")) +
+  labs(title = "Condition-label module permutations (25-gene strict panel)",
+       x = "Observed shift Delta (log2FC)", y = NULL, fill = "Permutation")
+
+p_grad <- ggplot(py$teff_grad, aes(x = mean_int_fdr_p2n, y = reorder(ko, -mean_int_fdr_p2n))) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
+  geom_col(fill = ORANGE, width = 0.65) +
+  labs(title = "Monotonic Mediator gradient in Cas9 KO Teff (Dual-BH +->-)",
+       x = "Mean KO x Stimulation interaction (log2FC)", y = NULL)
+
+(p_mod / p_grad) + plot_annotation(tag_levels = "A", tag_suffix = ".")
+```
+
+**What do we see?**
+
+> Tables 2.6–2.9 and Panels A–B isolate polarity switching sharply to structural Mediator kinase and SAGA core/HAT modules. In within-donor condition-label permutations ($B = 20{,}000$; Table 2.6, Panel A), only activity-gated Mediator kinase (`MED12`, `CCNC`: $\Delta = -0.6966$, $P = 0.00010$) and SAGA core/HAT (`TADA1`, `TAF6L`, `SUPT20H`, `SGF29`: $\Delta = -0.6266$, $P = 0.00005$) achieve significance, whereas paralog-buffered *CDK8*/*CDK19*/*MED13* (`-0.1440`, $P = 0.453$), Mediator Tail (`-0.0339`, $P = 0.882$), SAGA DUB (`-0.0786`, $P = 0.752$), TFIID, BAF, PAF1C, Integrator, and CCR4-NOT match chance expectation. Genome-wide $\Delta\log_2\mathrm{FC}$ vectors correlate at mean $r = 0.454$ within the 6-subunit core versus $r = 0.206$ with SAGA DUB and $r = 0.112$ with Mediator Tail. In arrayed Cas9 KO Teff (`GSE276096`, Table 2.8, Panel B), *MED12* deletion produces the steepest shift ($\Delta_{25} = -0.4708$, $P = 0.0048$; Dual-BH $-0.370$, $P = 0.0002$), stepping monotonically through *MED31*, *MED30*, *MED11*, and *MED14* down to null Tail *MED24* and `AAVS1`. Direct donor-paired between-module interaction tests (Table 2.9) confirm *MED12* exceeds *MED24* ($\Delta\Delta = -0.484$ on the 25-gene strict panel, $-0.332$ on the 72 concordant targets), *MED11* ($-0.211$), and *MED14* ($-0.299$).
+
+**Decision point:**
+
+> Having pinned polarity switching to structural Mediator kinase and SAGA core scaffolding—and exported `step02_reversing_loci.tsv` and `step02_census_metrics.json` to `DERIVED_DIR`—we move to [03. Multi-Cohort Replication & Activation-Score State Decomposition](03_replication_and_activation_state_decomposition.html) to test out-of-cohort knockout and single-cell surface protein replication and separate global activation lag from persistent within-state control.
+
+---
+[← 01. Data Loading & QC](01_data_loading_and_qc.html) | [00. Master Index](00_index.html) | [Next: 03. Replication & State Decomposition →](03_replication_and_activation_state_decomposition.html)

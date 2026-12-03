@@ -1,0 +1,180 @@
+---
+title: "00. Master Study Index: Context-Gated Sign Reversal of Mediator Kinase and SAGA Core Control Shapes Human CD4+ T Cell Circuits"
+subtitle: "Human-like exploratory walkthrough and chained reproducible report suite (01 -> 04)"
+author: "Amir Asiaee"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    toc_depth: 3
+    number_sections: true
+    code_folding: show
+    self_contained: true
+    fig_width: 9.5
+    fig_height: 6
+    df_print: kable
+---
+
+```{r setup, include=FALSE}
+Sys.setenv(
+  OMP_NUM_THREADS = "1",
+  OPENBLAS_NUM_THREADS = "1",
+  MKL_NUM_THREADS = "1",
+  NUMEXPR_NUM_THREADS = "1"
+)
+if (Sys.getenv("RETICULATE_PYTHON") == "") {
+  Sys.setenv(RETICULATE_PYTHON = "/usr/bin/python3")
+}
+
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", dev = "png", dpi = 150
+)
+
+suppressPackageStartupMessages({
+  library(reticulate)
+  library(readr); library(dplyr); library(tidyr); library(forcats)
+  library(ggplot2); library(patchwork); library(scales); library(kableExtra)
+})
+
+NAVY    <- "#1B4F72"
+ORANGE  <- "#E67E22"
+LBLUE   <- "#85C1E9"
+GRAY    <- "#7F8C8D"
+TEAL    <- "#16A085"
+CRIMSON <- "#C0392B"
+
+theme_report <- function(base_size = 11.5) {
+  theme_minimal(base_size = base_size) +
+    theme(
+      plot.title       = element_text(face = "bold", size = base_size + 1),
+      axis.title       = element_text(size = base_size - 0.5),
+      axis.text        = element_text(size = base_size - 1.5, color = "grey20"),
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = "grey90", linewidth = 0.3),
+      legend.position  = "bottom",
+      legend.title     = element_text(size = base_size - 1.5),
+      legend.text      = element_text(size = base_size - 1.5),
+      plot.tag         = element_text(face = "bold", size = base_size + 1.5)
+    )
+}
+theme_set(theme_report())
+
+show_tbl <- function(x, caption = NULL, ...) {
+  kbl(x, caption = caption, booktabs = TRUE, ...) |>
+    kable_styling(bootstrap_options = c("striped", "hover", "condensed"),
+                  full_width = FALSE, position = "left")
+}
+```
+
+```{python init-paths, include=FALSE}
+import os
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[_v] = "1"
+
+import json
+from pathlib import Path
+import pandas as pd
+
+DATA_ROOT    = Path(os.environ.get("DATA_DIR", "../data")).expanduser()
+RES_ROOT     = Path(os.environ.get("RESULTS_DIR", "../results")).expanduser()
+DERIVED_ROOT = Path(os.environ.get("DERIVED_DIR", str(RES_ROOT / "derived"))).expanduser()
+
+v_path = DERIVED_ROOT / "step04_manuscript_verification.tsv"
+verify_tbl = pd.read_csv(v_path, sep="\t") if v_path.exists() else pd.DataFrame()
+```
+
+# Executive Summary
+
+**Bottom line: Perturbing structural Mediator kinase (*MED12*, *CCNC*) and SAGA core/HAT (*TADA1*, *TAF6L*, *SUPT20H*, shared SAGA/ATAC *SGF29*, and *TAF5L*) subunits induces a broad, bidirectional context-gated sign reversal across primary human CD4+ T cells—elevating targets in quiescence yet lowering them after 48 h T cell receptor stimulation—that replicates across arrayed Cas9 knockouts and single-cell Perturb-CITE-seq surface receptors, separates activation-coupled *IL2RA* attenuation (`78.0%`) from persistent within-state checkpoint control (*PTPN22*, *SLA*, *MICAL2*, *NCOA3*, BTLA), and links concordant enhancer remodeling ($r = 0.702$) and a state-specific TF relay to autoimmune risk genes, cytokine polarization, and fourfold apoptosis resistance.**
+
+| Analytical Pillar | Cohort & Scope | Headline Estimate | Takeaway |
+|---|---|---|---|
+| **1. Joint Sham Census** | Zhu Perturb-seq (`GSE314342`; `9,853` human genes + `PuroR`, $B = 10{,}000$ shams) | `72` strict $+\to-$ ($E[K_b]=1.84$) & `42` $-\to+$ ($E[K_b]=2.48$); `204`/`173` calibrated $|z|>2$; `151`/`114` Dual-BH; `60`/`24` exact directional IUT ($P_{\mathrm{emp}} = 10^{-4}$) | Bidirectional coactivator switching spans hundreds of human loci |
+| **2. Complex Specificity** | `21` subunits across `7` complexes; $B = 20{,}000$ permutations | Within-core $r = 0.454$; Mediator kinase $\Delta_{25} = -0.697$ ($P=10^{-4}$), SAGA core $\Delta_{25} = -0.627$ ($P=5\times 10^{-5}$); Cas9 *MED12* $>$ *MED31* $>$ ... $\gg$ *MED24* | Localized strictly to structural Mediator kinase & SAGA core |
+| **3. Multi-Cohort & Surface Replication** | Arce Cas9 KO (`GSE276096`) & Perturb-CITE-seq (`GSE278572`, `133,149` singlets) | Cas9 *MED12* KO $\Delta = -0.471$ (`13/25` flips); CITE-seq *MED12* $\Delta = -0.327$, *TAF5L* $\Delta = -0.058$; `5` dual-metric surface ADTs (CD7, CD226, BTLA, TCR$\alpha\beta$, CD48) | Replicates across complete knockout & single-cell surface protein |
+| **4. State Decomposition ($S_{\mathrm{RNA}}$)** | Perturb-CITE-seq Teff (nested OOF `AUROC = 0.9959`, Jaccard `0.835`, `|SMD| <= 0.010`) | Stimulated *IL2RA* mRNA `78.0%` attenuated ($\beta_{\mathrm{OW}} = -0.0267, P=0.346$); *MICAL2* `-0.3666`, *NCOA3* `-0.0941`, *SLA* `-0.0876`, *PTPN22* `-0.0449`, BTLA `-0.0816` retained | Separates global activation lag from persistent checkpoint control |
+| **5. Chromatin, TF Relay & Circuits** | `22,730` H3K27ac peaks, `8,175` RNAPII PI genes, `SEL120-34A`, `GSE138767`, Luminex/AICD | H3K27ac *MED12*–*TAF5L* $r = 0.702$ (`0` IP-MS hits); Hallmark IL-2/STAT5 `5.57x`, GWAS `2.97x`, curated `40.1x`; *IL-10* `-5.43`, *CXCL10* `+4.19`, `4.2x` AICD resistance ($P=0.018$) | Links structural scaffolding & TF handoff to autoimmune risk & survival |
+
+# Biological Question & Mathematical Formulation
+
+## Layer 1 — Lay Everyday-English Biology
+
+Human **CD4+ helper T cells** are white blood cells that coordinate the immune system. Most of the time they sit quietly ("resting" or quiescent) circulating through blood and lymph nodes. When they recognize a foreign threat through their **T cell receptor (TCR)** ("stimulation" or activation), they rapidly switch on hundreds of genes—including signaling molecules called **cytokines** (such as interleukin-2, *IL2*), surface receptor antennas (such as **CD25**, encoded by *IL2RA*, which captures IL-2), and safety-brake proteins (**checkpoints** such as *PTPN22*, *SLA*, *LAG3*, and surface **BTLA**) that prevent the immune response from attacking the body's own tissues.
+
+To turn DNA genes into RNA messages, cells rely on large multi-protein helper machines called **transcriptional coactivators**—specifically **Mediator** and **SAGA**—which act like molecular bridges connecting DNA-binding switch proteins (**transcription factors**, or TFs) to **RNA polymerase II (RNAPII)**, the enzyme that copies DNA into RNA. Textbooks normally describe coactivators as one-way "volume knobs" that turn genes up. Yet in primary human CD4+ T cells, turning off the Mediator kinase subunit *MED12* using **CRISPR interference (CRISPRi)** or deleting it with **Cas9** produces an unexpected flip: in resting T cells, losing *MED12* *raises* CD25 (*IL2RA*), whereas 48 hours after stimulation, losing *MED12* *lowers* it.
+
+In this study, we ask four practical questions across three public human T cell studies: (1) Does this sign reversal happen across hundreds of human genes and cell-surface proteins, or only at *IL2RA*? (2) Which physical submodules inside Mediator and SAGA drive it? (3) Because losing *MED12* also slows down how fast T cells move from resting to fully activated, how much of the apparent flip is just a global activation delay versus a direct gene-level effect among equally activated cells? (4) How do Mediator and SAGA remodel active DNA switches (**H3K27ac enhancers**), hand off control from resting TFs (*KLF2*, *FOXO1*) to stimulated TFs (*IRF2*, *CBFB*, *BATF*), and reshape autoimmune disease genes, cytokine secretion, and **activation-induced cell death (AICD)**?
+
+## Layer 2 — Biology-Grounded Mathematical Formulation
+
+Let $g \in \{1, \dots, G\}$ index expressed transcripts passing a baseline expression filter ($\ge 5$ counts per million [CPM] in non-targeting control T cells in at least one arm: $G = 9{,}853$ expressed human genes plus the lentiviral selection transgene *PuroR*, $9{,}854$ total at 48 h; $G = 9{,}724$ human genes at 8 h). Let $c \in \{\mathrm{Rest}, \mathrm{Stim8hr}, \mathrm{Stim48hr}\}$ index T cell activation state, $d \in \{1, \dots, 4\}$ index healthy adult blood donors in the Zhu CRISPRi Perturb-seq screen (`GSE314342`), and $s \in \mathcal{S}_M$ index the $M$ *IL2RA*-independent QC-passing coactivator subunits ($M = 6$ core reversing subunits: *MED12*, *CCNC*, *TADA1*, *TAF6L*, *SUPT20H*, *SGF29*; or $M = 7$ adding paralog-buffered *CDK8*).
+
+**1. Donor-matched signed mean perturbation effect and context-reversal shift.** For coactivator knockdown $s$ in donor $d$ and activation state $c$, let $\overline{\mathrm{CPM}}_{s,d,c,g}$ be the mean normalized transcript abundance of gene $g$ across single-cell pseudobulks carrying guides targeting subunit $s$, and let $\overline{\mathrm{CPM}}_{\mathrm{NT},d,c,g}$ be the corresponding non-targeting control (`NTC`) abundance in the same donor and state. The donor-specific perturbation log fold change is $\mathrm{lfc}_{s,d,c,g} = \log_2[(\overline{\mathrm{CPM}}_{s,d,c,g} + 1)/(\overline{\mathrm{CPM}}_{\mathrm{NT},d,c,g} + 1)]$. Averaging across donors $d$ and coactivator subunits $s \in \mathcal{S}_M$ defines the state-specific signed mean perturbation effect $\mathrm{sgnE}_{c,g}$ and the resting-to-stimulated context-interaction shift $\Delta_g$:
+
+$$\mathrm{sgnE}_{c,g} = \frac{1}{M}\sum_{s \in \mathcal{S}_M} \bar{\mathrm{lfc}}_{s,c,g}, \qquad \Delta_g = \mathrm{sgnE}_{\mathrm{Stim}, g} - \mathrm{sgnE}_{\mathrm{Rest}, g}.$$
+
+A gene exhibits **positive-to-negative ($+\to-$) sign reversal** when coactivator depletion elevates its expression in resting T cells ($\mathrm{sgnE}_{\mathrm{Rest}, g} > 0$) yet reduces it after stimulation ($\mathrm{sgnE}_{\mathrm{Stim}, g} < 0$), and **repression-to-activation ($-\to+$) reversal** under the opposite polarity.
+
+**2. Joint full-genome non-targeting sham calibration and exact composite-null directional IUT.** Because resting and stimulated contrasts share the same `NTC` cell pool and donor weights, marginal two-arm tests inflate false-positive intersections. For sham draw $b \in \{1, \dots, B\}$ ($B = 10{,}000$), we partition `NTC` guides simultaneously within each donor and condition matching exact subunit guide/cell counts (reusing the same resting sham draw across 8 h and 48 h contrasts), yielding empirical null mean $\mu_{c,g}^{\mathrm{sham}}$ and standard deviation $\sigma_{c,g}^{\mathrm{sham}}$ that preserve cross-gene and cross-arm covariance:
+
+$$z_{c,g} = \frac{\mathrm{sgnE}_{c,g} - \mu_{c,g}^{\mathrm{sham}}}{\sigma_{c,g}^{\mathrm{sham}}}, \qquad P_{\mathrm{emp}} = \frac{1 + \sum_{b=1}^B \mathbf{1}\{K_b \ge K_{\mathrm{obs}}\}}{B + 1}.$$
+
+To control directly against the composite null hypothesis of "no sign reversal" ($H_{0,g}^{+\to-} : \theta_{\mathrm{Rest},g} \le 0 \cup \theta_{\mathrm{Stim},g} \ge 0$), we complement strict unanimous calls ($6/6 \to 0/6$ across all 6 core subunits), calibrated $|z|>2$ counts, and Dual-BH intersections with an exact directional intersection--union test $p_{\mathrm{IUT},g}^{+\to-} = \max(p_{\mathrm{Rest},g}^+, p_{\mathrm{Stim},g}^-)$ adjusted across the $9{,}853$ expressed human genes.
+
+**3. Strictly nested out-of-fold activation-score overlap weighting.** In single-cell Perturb-CITE-seq (`GSE278572`, $N = 133{,}149$ QC singlets from 2 pooled donors across 8 technical lanes), let $S_{\mathrm{RNA},i}$ be the out-of-fold logit probability of being TCR-stimulated for cell $i$, learned by an $L_2$-regularized logistic classifier trained on the top 300 non-switching activation genes selected strictly inside the opposite lane fold (odd lanes $\leftrightarrow$ even lanes). Within each condition $c$, let $e(x_i) = \Pr(\mathrm{Pert}_i = 1 \mid \mathrm{spline}_6(S_{\mathrm{RNA},i}), \mathrm{lane}_i)$ be the propensity that cell $i$ carries a *MED12* guide rather than a `Non-Targeting` guide given its activation score and capture lane. Assigning **overlap weights** $w_i = 1 - \hat{e}(x_i)$ to *MED12*-perturbed cells and $w_i = \hat{e}(x_i)$ to control cells balances the two activation distributions ($|\mathrm{SMD}| \le 0.010$) and decomposes the unweighted lane-adjusted perturbation contrast $\mathrm{Total}_g$ via the Kitagawa--Oaxaca--Blinder identity:
+
+$$\mathrm{Total}_g = \underbrace{\beta_{\mathrm{OW}, g}}_{\text{within-state contrast at matched } S_{\mathrm{RNA}}} + \underbrace{(\mathrm{Total}_g - \beta_{\mathrm{OW}, g})}_{\text{global activation-progression shift}}.$$
+
+# Chained Report Series Navigation
+
+Each numbered report reads the clean intermediate artifacts saved by the previous step (`DERIVED_DIR`) and writes its own verified outputs forward:
+
+| Report | Inputs Loaded | Intermediate Artifacts Saved | Key Questions Answered |
+|---|---|---|---|
+| **00. Master Index (this page)** | `step04_manuscript_verification.tsv` | — | Executive summary, Two-Layer biological/mathematical framing, dataset registry, and manuscript crosswalk |
+| **[01. Raw Data Exploration & QC](01_data_loading_and_qc.html)** | All 5 GEO/S3/Nature raw & cached inputs | `step01_subunit_qc.tsv`, `step01_anchor_cpm.tsv`, `step01_cite_qc_summary.tsv`, `step01_donor_run_design.tsv` | Schema dictionary, `head(10)`, 3 hand-traced loci (`IL2RA`, `PTPN22`, `CD27`), raw EDA plots, `36 -> 20 -> 10` QC gate |
+| **[02. Interaction Census & Modules](02_interaction_census_and_module_specificity.html)** | `step01_subunit_qc.tsv`, `step01_anchor_cpm.tsv` | `step02_reversing_loci.tsv`, `step02_census_metrics.json` | $B=10{,}000$ joint sham census, directional IUT, 6 split-donor checks, promoter seeds, $B=20{,}000$ module permutations, Cas9 gradient |
+| **[03. Replication & State Decomposition](03_replication_and_activation_state_decomposition.html)** | `step02_reversing_loci.tsv` | `step03_ow_decomposition.tsv`, `step03_metrics.json` | Cas9 KO & Perturb-CITE-seq replication, Treg buffering, 130 surface ADTs, B-spline fits, nested OOF $S_{\mathrm{RNA}}$ overlap weighting |
+| **[04. Chromatin, TF Relay & Verification](04_chromatin_tf_relay_and_effector_circuits.html)** | `step02_census_metrics.json`, `step03_ow_decomposition.tsv`, `step03_metrics.json` | `step04_manuscript_verification.tsv` | *MED12* IP-MS/ChIP, H3K27ac concordance, RNAPII pausing, `SEL120-34A`, Yang kinetics, TF relay, Hallmark/GWAS enrichments, Luminex/AICD, `assert` gate |
+
+# Public Dataset Registry & Manuscript Crosswalk
+
+| Resource / Modality | Public Accession / Source | Analytical Scope | Reference |
+|---|---|---|---|
+| **Zhu CRISPRi Perturb-seq** | NCBI GEO `GSE314342` & S3 `marson2025_data` | `12,256` target/control pseudobulks (`4` donors; Rest, 8 h, 48 h) + `5,127` regulators | Zhu et al., *Cell* 2026 |
+| **Arce Arrayed Cas9 KO RNA-seq** | NCBI GEO `GSE276096` | Bulk RNA-seq in Teff & *FOXP3*$^+$ Treg (`3` donors, `6` Mediator KOs + `AAVS1`, Rest & 48 h) | Arce et al., *Nature* 2025 |
+| **Arce Perturb-CITE-seq** | NCBI GEO `GSE278572` | `133,149` QC singlets (`2` pooled donors, `8` lanes, `65` guides, `130` non-isotype + `7` isotype ADTs) | Arce et al., *Nature* 2025 |
+| **Arce H3K27ac CUT&RUN** | NCBI GEO `GSE244035` | `22,730` H3K27ac peak-matrix regions (*MED12*, *TAF5L*, *USP22*, *BATF*, `AAVS1`) | Arce et al., *Nature* 2025 |
+| **Arce Epigenomic & Functional Tables** | *Nature* 2025 Supp. (`MOESM3`, `MOESM8`, `MOESM16`) | *MED12* IP-MS, *MED12*/*CXXC1* ChIP-seq, H3K4me1/2/3, RNAPII pausing, `SEL120-34A` MFI, Luminex, AICD | Arce et al., *Nature* 2025 |
+| **Yang CD4+ Activation Kinetics** | NCBI GEO `GSE138767` | Nuclear RNA-seq time series (`0`, `20 min`, `1 h`, `2 h`, `4 h`, `24 h`) | Yang et al., *Nat. Commun.* 2020 |
+| **Hartman Promoter Seed Library** | GitHub `AustinHartman/perturb_seed` | GENCODE 3' 10-mer sgRNA seed matching ($\pm 1\,$kb TSS + $\pm 2\,$kb neighbor flags) | Hartman et al., 2026 |
+
+| Manuscript Item | Description | Report Location |
+|---|---|---|
+| **Main Table 1, Fig. 1, Supp. Fig. S1, Tables S1, S5** | Joint sham-calibrated census across 6-core and 7-subunit panels, directional IUT, split-donor & seed audits | [02_interaction_census_and_module_specificity](02_interaction_census_and_module_specificity.html) |
+| **Figure 2 & Supplemental Table S7** | 21-subunit clustering across 7 complexes, genome-wide $\Delta\log_2\mathrm{FC}$ correlations, $B=20{,}000$ permutations, Cas9 gradient | [02_interaction_census_and_module_specificity](02_interaction_census_and_module_specificity.html) |
+| **Main Table 2, Fig. 3, Supp. Figs. S2–S3, Table S2** | `GSE276096` Cas9 KO flips, `GSE278572` Perturb-CITE-seq replication (*MED12* & *TAF5L*), Treg buffering, 130 ADTs | [03_replication_and_activation_state_decomposition](03_replication_and_activation_state_decomposition.html) |
+| **Figure 4 & Supp. Tables S3, S8** | Linear/7-knot B-spline trajectory fits, nested OOF $S_{\mathrm{RNA}}$ density shift, overlap-weighted decomposition | [03_replication_and_activation_state_decomposition](03_replication_and_activation_state_decomposition.html) |
+| **Figures 5–6, Supp. Fig. S4, Supp. Tables S4, S9–S10** | *MED12* IP-MS & ChIP-seq, `SEL120-34A`, H3K27ac ($r=0.702$), RNAPII pausing, Yang kinetics, TF relay, Hallmark/GWAS, Luminex/AICD | [04_chromatin_tf_relay_and_effector_circuits](04_chromatin_tf_relay_and_effector_circuits.html) |
+
+# End-to-End Verification Status (Propagated from Report 04)
+
+```{r show-index-verification}
+if (nrow(py$verify_tbl) > 0) {
+  show_tbl(py$verify_tbl, caption = "Table 0.1: Live verification checks propagated from Report 04 confirming exact manuscript agreement.")
+} else {
+  cat("Run Reports 01 through 04 first to populate step04_manuscript_verification.tsv.\n")
+}
+```
+
+**What do we see?**
+
+> Table 0.1 confirms `11/11` programmatic manuscript verification checks passed end-to-end across all seven public resources (`GSE314342`, `GSE276096`, `GSE278572`, `GSE244035`, `MOESM3`/`MOESM8`/`MOESM16`, `GSE138767`, and Hartman 2026) and all four chained analytical reports (`01` through `04`).
+
+**Decision point:**
+
+> Begin the live collaborator walkthrough in [01. Raw Data Exploration, Schema Audit & Quality Control](01_data_loading_and_qc.html) to inspect raw dataset dimensions, hand-traced locus counts, and pre-modeling exploratory distributions.

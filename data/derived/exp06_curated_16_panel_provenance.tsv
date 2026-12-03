@@ -1,0 +1,17 @@
+gene	diseases	mechanism	in_expressed_bg	in_strict_25	in_strict_72	in_fdr_pos_to_neg	in_fdr_neg_to_pos
+BACH2	T1D, MS, IBD, Celiac, RA	noncoding super-enhancer variants	True	False	False	False	False
+CCR1	Behcet's, IBD	chemokine receptor	True	False	False	True	False
+CD27	RA, MS, SLE	costimulatory receptor	True	False	False	False	False
+CD82	IBD, MS	tetraspanin costimulation	True	False	False	True	False
+CTLA4	T1D, RA, Grave's, Celiac	noncoding regulatory	True	False	False	False	False
+FOXP3	IPEX, autoimmune endocrinopathy	Treg master TF	True	False	False	False	False
+IKBKB	Autoimmune / immunodeficiency	NF-kB signaling	True	False	True	True	False
+IL2RA	T1D, MS, RA, IBD, Vitiligo	noncoding cis-regulatory enhancer variants	True	True	True	True	False
+IL2RB	RA, T1D, Asthma	noncoding regulatory	True	False	False	True	False
+INPP5D	IBD, SLE	SHIP1 phosphatase	True	False	True	False	False
+LAG3	MS, RA	immune checkpoint	True	False	False	True	False
+MAP3K8	IBD, RA	TPL2 kinase signaling	True	True	True	True	False
+PRDM1	SLE, RA, IBD	regulatory locus	True	False	False	False	False
+PTPN22	T1D, RA, SLE, Grave's, Vitiligo	coding R620W + regulatory haplotypes	True	True	True	True	False
+SLA	Autoimmune T-cell activation	SLAP TCR adaptor	True	True	True	True	False
+TGFBR2	IBD, Systemic sclerosis	TGF-beta tolerance	True	True	True	True	False
