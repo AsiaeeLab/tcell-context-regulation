@@ -35,9 +35,9 @@ ensure_dirs()
 from src.compute_guard import configure_compute  # noqa: E402
 
 CACHE = str(DATA_CACHE)
-CZI_OBS = str(resolve_first(DATA / "czi-primary-cd4-crispri-v1/czi-target-condition-observations.parquet", DATA / "gwcd4i-upstream/czi-target-condition-observations.parquet"))
-CZI_RG = str(resolve_first(DATA / "czi-primary-cd4-crispri-v1/czi-response-genes.parquet", DATA / "gwcd4i-upstream/czi-response-genes.parquet"))
-CZI_H5 = str(resolve_first(DATA / "czi-primary-cd4-crispri-v1/czi-de-matrices.h5", DATA / "gwcd4i-upstream/czi-de-matrices.h5"))
+CZI_OBS = str(resolve_first(DATA_CACHE / "czi-primary-cd4-crispri-v1/czi-target-condition-observations.parquet", DATA / "czi-primary-cd4-crispri-v1/czi-target-condition-observations.parquet", DATA / "gwcd4i-upstream/czi-target-condition-observations.parquet"))
+CZI_RG = str(resolve_first(DATA_CACHE / "czi-primary-cd4-crispri-v1/czi-response-genes.parquet", DATA / "czi-primary-cd4-crispri-v1/czi-response-genes.parquet", DATA / "gwcd4i-upstream/czi-response-genes.parquet"))
+CZI_H5 = str(resolve_first(DATA_CACHE / "czi-primary-cd4-crispri-v1/czi-de-matrices.h5", DATA / "czi-primary-cd4-crispri-v1/czi-de-matrices.h5", DATA / "gwcd4i-upstream/czi-de-matrices.h5"))
 OUT_DIR = str(RESULTS)
 
 ACTIVE_6 = ["MED12", "CCNC", "TADA1", "TAF6L", "SUPT20H", "SGF29"]
@@ -230,6 +230,7 @@ def analyze_citeseq_state_matching(cand_sets):
     exclude_genes = (
         set(cand_sets["strict_25"])
         | set(cand_sets["strict_a6"])
+        | set(cand_sets["strict_reciprocal"])
         | set(cand_sets["fdr_p2n"])
         | set(cand_sets["fdr_n2p"])
         | set(cand_sets["state_amp_neg"])
@@ -249,7 +250,7 @@ def analyze_citeseq_state_matching(cand_sets):
     y_all_nt = (cells_t["hto"].to_numpy() == "Stimulated_Teff").astype(int)
     S = np.empty(len(cells_t), dtype=np.float64)
     fold_aucs = {}
-    fold_top_overlap = []
+    feature_rows = []
     fold_top_sets = []
     for fold_name, tr_lane_m, ev_lane_m in (("odd_to_even", is_odd, is_even), ("even_to_odd", is_even, is_odd)):
         tr_nt_r = nt_mask & tr_lane_m & (cells_t["hto"].to_numpy() == "Resting_Teff")
@@ -262,9 +263,12 @@ def analyze_citeseq_state_matching(cand_sets):
         diff_f = np.abs(np.log2((cpm_s_f + 5.0) / (cpm_r_f + 5.0)))
         diff_f[~elig_f] = -1.0
         top_idx_f = np.argsort(diff_f)[-300:]
+        assert not (set(gex_genes[top_idx_f]) & exclude_genes)
+        feature_rows.extend((fold_name, gene) for gene in gex_genes[top_idx_f])
         fold_top_sets.append(set(gex_genes[top_idx_f].tolist()))
 
-        X_feat_f = np.log2(X_gex_t[:, top_idx_f].toarray().astype(np.float64) / lib_t[:, None] * 1e4 + 1.0)
+        # Use the native count-cache precision for classifier inputs, as in the independent refit.
+        X_feat_f = np.log2(1 + X_gex_t[:, top_idx_f].toarray() / lib_t.astype(np.float32)[:, None] * 1e4)
         tr_nt_m = nt_mask & tr_lane_m
         clf_f = LogisticRegression(C=0.05, max_iter=500, random_state=42)
         clf_f.fit(X_feat_f[tr_nt_m], y_all_nt[tr_nt_m])
@@ -277,6 +281,8 @@ def analyze_citeseq_state_matching(cand_sets):
         ev_nt_m = nt_mask & ev_lane_m
         fold_aucs[fold_name] = float(roc_auc_score(y_all_nt[ev_nt_m], S[ev_nt_m]))
 
+    pd.DataFrame(feature_rows, columns=["train_to_test", "gene"]).to_csv(
+        os.path.join(OUT_DIR, "exp04_activation_features.tsv"), sep="\t", index=False)
     cells_t["act_score"] = S
     held_auc = float(roc_auc_score(y_all_nt[nt_mask], S[nt_mask]))
     top_jaccard = len(fold_top_sets[0] & fold_top_sets[1]) / max(len(fold_top_sets[0] | fold_top_sets[1]), 1)
@@ -330,7 +336,7 @@ def analyze_citeseq_state_matching(cand_sets):
     # Save binned histogram densities (or subsampled single-cell scores) for plotting Figure 4A cleanly
     keep_plot = cells_t["sg_target"].isin(["Non-Targeting", "MED12", "TAF5L", "MED11", "MED24", "USP22", "ATXN7L3", "KLF2", "IRF4", "BATF", "STAT5B"])
     cells_t.loc[keep_plot, ["hto", "lane", "sg_target", "act_score", "act_score_adt"]].to_parquet(
-        os.path.join(CACHE, "exp04_citeseq_plot_scores.parquet"), index=False
+        os.path.join(OUT_DIR, "exp04_citeseq_plot_scores.parquet"), index=False
     )
 
     # Kitagawa-Oaxaca-Blinder & overlap-weighted within-state decomposition for MED12 & TAF5L
@@ -348,6 +354,7 @@ def analyze_citeseq_state_matching(cand_sets):
     # stratify cells into deciles of S within the overlap region (or fit lane-fixed-effect + cubic spline of S)!
     # Using exact 10-quantile bins of S (defined on pooled pert+NT inside condition, keeping bins with >= 5 pert & >= 10 NT cells)
     # AND overlap-weighted linear model Y ~ pert + lane + ns(S, 5)
+    nearest_rows = []
     oob_rows = []
     for tgt in ("MED12", "TAF5L", "MED11", "MED24", "USP22", "ATXN7L3"):
         for hto_v in ("Resting_Teff", "Stimulated_Teff"):
@@ -356,92 +363,120 @@ def analyze_citeseq_state_matching(cand_sets):
             is_p = (cells_t.loc[sub_m, "sg_target"].to_numpy() == tgt).astype(np.float64)
             if is_p.sum() < 20:
                 continue
-            s_sub = S[sub_m]
-            ln_sub = cells_t.loc[sub_m, "lane"].to_numpy()
+            if tgt == "MED12" and hto_v == "Stimulated_Teff":
+                from scipy.spatial import cKDTree
+                score = S[sub_m]
+                lane = cells_t.loc[sub_m, "lane"].to_numpy()
+                outcomes = np.column_stack([Y_rna_t[sub_m], Y_adt_t[sub_m]])
+                for caliper in (0.01, 0.05, 0.20):
+                    differences = []
+                    for label in np.unique(lane):
+                        treated = np.flatnonzero((lane == label) & (is_p == 1))
+                        controls = np.flatnonzero((lane == label) & (is_p == 0))
+                        dist, near = cKDTree(score[controls, None]).query(score[treated, None])
+                        keep = dist <= caliper * score.std()
+                        differences.extend(outcomes[treated[keep]] - outcomes[controls[near[keep]]])
+                    nearest_rows.extend(dict(feature=feat, caliper_score_sd=caliper,
+                                             n_treated_matched=len(differences), paired_mean=mean)
+                                        for feat, mean in zip(test_rna + test_adt, np.mean(differences, axis=0)))
+            for score_name, score in (("RNA", S), ("ADT", S_adt)):
+                s_sub = score[sub_m]
+                ln_sub = cells_t.loc[sub_m, "lane"].to_numpy()
 
-            # Build design matrix with perturbation + lane dummies + 6-bin quantile strata of S (exact nonparametric Kitagawa weights!)
-            # Compute propensity score e(S, lane) via logistic regression for Li-Morgan-Zaslavsky overlap weighting w1 = 1-e, w0 = e!
-            ln_dummies = pd.get_dummies(ln_sub, drop_first=True).to_numpy(dtype=np.float64)
-            sp_s = SplineTransformer(n_knots=6, degree=3, include_bias=False).fit_transform(s_sub[:, None])
-            X_prop = np.column_stack([sp_s, ln_dummies])
-            ps_clf = LogisticRegression(C=1.0, max_iter=500)
-            ps_clf.fit(X_prop, is_p)
-            e_raw = ps_clf.predict_proba(X_prop)[:, 1]
-            e_hat = np.clip(e_raw, 0.01, 0.99)
-            # Overlap weights (Li, Morgan, Zaslavsky 2018 JASA): balances exact covariate distribution across pert & NT!
-            w_ow = np.where(is_p == 1, 1.0 - e_hat, e_hat)
-            w_p = w_ow[is_p == 1]
-            w_0 = w_ow[is_p == 0]
-            ess_pert = float((w_p.sum() ** 2) / max((w_p ** 2).sum(), 1e-12))
-            ess_nt = float((w_0.sum() ** 2) / max((w_0 ** 2).sum(), 1e-12))
-            clip_frac_pert = float(np.mean((e_raw[is_p == 1] < 0.01) | (e_raw[is_p == 1] > 0.99)))
-            clip_frac_nt = float(np.mean((e_raw[is_p == 0] < 0.01) | (e_raw[is_p == 0] > 0.99)))
-            prop_q05, prop_q95 = float(np.quantile(e_raw, 0.05)), float(np.quantile(e_raw, 0.95))
+                # Build design matrix with perturbation + lane dummies + 6-bin quantile strata of S (exact nonparametric Kitagawa weights!)
+                # Compute propensity score e(S, lane) via logistic regression for Li-Morgan-Zaslavsky overlap weighting w1 = 1-e, w0 = e!
+                ln_dummies = pd.get_dummies(ln_sub, drop_first=True).to_numpy(dtype=np.float64)
+                sp_s = SplineTransformer(n_knots=6, degree=3, include_bias=False).fit_transform(s_sub[:, None])
+                X_prop = np.column_stack([sp_s, ln_dummies])
+                ps_clf = LogisticRegression(C=1.0, max_iter=500)
+                ps_clf.fit(X_prop, is_p)
+                e_raw = ps_clf.predict_proba(X_prop)[:, 1]
+                e_hat = np.clip(e_raw, 0.01, 0.99)
+                # Overlap weights (Li, Morgan, Zaslavsky 2018 JASA): balances exact covariate distribution across pert & NT!
+                w_ow = np.where(is_p == 1, 1.0 - e_hat, e_hat)
+                w_p = w_ow[is_p == 1]
+                w_0 = w_ow[is_p == 0]
+                ess_pert = float((w_p.sum() ** 2) / max((w_p ** 2).sum(), 1e-12))
+                ess_nt = float((w_0.sum() ** 2) / max((w_0 ** 2).sum(), 1e-12))
+                clip_frac_pert = float(np.mean((e_raw[is_p == 1] < 0.01) | (e_raw[is_p == 1] > 0.99)))
+                clip_frac_nt = float(np.mean((e_raw[is_p == 0] < 0.01) | (e_raw[is_p == 0] > 0.99)))
+                prop_q05, prop_q95 = float(np.quantile(e_raw, 0.05)), float(np.quantile(e_raw, 0.95))
 
-            # Also compute unadjusted (lane-weighted) total effect & overlap-weighted within-state effect
-            # Check covariate balance before & after overlap weighting
-            smd_before = (s_sub[is_p == 1].mean() - s_sub[is_p == 0].mean()) / max(s_sub.std(), 1e-6)
-            m1_ow = np.average(s_sub[is_p == 1], weights=w_ow[is_p == 1])
-            m0_ow = np.average(s_sub[is_p == 0], weights=w_ow[is_p == 0])
-            smd_after = (m1_ow - m0_ow) / max(s_sub.std(), 1e-6)
+                # Also compute unadjusted (lane-weighted) total effect & overlap-weighted within-state effect
+                # Check covariate balance before & after overlap weighting
+                smd_before = (s_sub[is_p == 1].mean() - s_sub[is_p == 0].mean()) / max(s_sub.std(), 1e-6)
+                m1_ow = np.average(s_sub[is_p == 1], weights=w_ow[is_p == 1])
+                m0_ow = np.average(s_sub[is_p == 0], weights=w_ow[is_p == 0])
+                smd_after = (m1_ow - m0_ow) / max(s_sub.std(), 1e-6)
 
-            for layer_name, Y_mat, feat_names in (("RNA", Y_rna_t[sub_m], test_rna), ("ADT", Y_adt_t[sub_m], test_adt)):
-                # Lane-matched total difference (weighted by lane overlap)
-                X_tot = np.column_stack([np.ones(len(is_p)), is_p, ln_dummies])
-                beta_tot = np.linalg.lstsq(X_tot, Y_mat, rcond=None)[0][1]
+                for layer_name, Y_mat, feat_names in (("RNA", Y_rna_t[sub_m], test_rna), ("ADT", Y_adt_t[sub_m], test_adt)):
+                    # Lane-matched total difference (weighted by lane overlap)
+                    X_tot = np.column_stack([np.ones(len(is_p)), is_p, ln_dummies])
+                    beta_tot = np.linalg.lstsq(X_tot, Y_mat, rcond=None)[0][1]
 
-                # Overlap-weighted difference (residualizing lane inside overlap weights + direct spline adjustment)
-                w_sqrt = np.sqrt(w_ow)[:, None]
-                X_ow = np.column_stack([np.ones(len(is_p)), is_p, ln_dummies])
-                beta_ow = np.linalg.lstsq(X_ow * w_sqrt, Y_mat * w_sqrt, rcond=None)[0][1]
+                    # Overlap-weighted difference (residualizing lane inside overlap weights + direct spline adjustment)
+                    w_sqrt = np.sqrt(w_ow)[:, None]
+                    X_ow = np.column_stack([np.ones(len(is_p)), is_p, ln_dummies])
+                    beta_ow = np.linalg.lstsq(X_ow * w_sqrt, Y_mat * w_sqrt, rcond=None)[0][1]
 
-                # Sandwich SE for overlap-weighted estimator
-                resid_ow = Y_mat - X_ow @ np.linalg.lstsq(X_ow * w_sqrt, Y_mat * w_sqrt, rcond=None)[0]
-                XtWX = (X_ow * w_ow[:, None]).T @ X_ow
-                XtWX_inv = np.linalg.pinv(XtWX)
-                # Diagonal meat per outcome
-                se_ow = np.empty(Y_mat.shape[1])
-                for j in range(Y_mat.shape[1]):
-                    meat = (X_ow * ((w_ow * resid_ow[:, j])[:, None])).T @ (X_ow * ((w_ow * resid_ow[:, j])[:, None]))
-                    cov = XtWX_inv @ meat @ XtWX_inv
-                    se_ow[j] = np.sqrt(max(cov[1, 1], 1e-12))
+                    # Sandwich SE for overlap-weighted estimator
+                    resid_ow = Y_mat - X_ow @ np.linalg.lstsq(X_ow * w_sqrt, Y_mat * w_sqrt, rcond=None)[0]
+                    XtWX = (X_ow * w_ow[:, None]).T @ X_ow
+                    XtWX_inv = np.linalg.pinv(XtWX)
+                    # Diagonal meat per outcome
+                    se_ow = np.empty(Y_mat.shape[1])
+                    for j in range(Y_mat.shape[1]):
+                        meat = (X_ow * ((w_ow * resid_ow[:, j])[:, None])).T @ (X_ow * ((w_ow * resid_ow[:, j])[:, None]))
+                        cov = XtWX_inv @ meat @ XtWX_inv
+                        se_ow[j] = np.sqrt(max(cov[1, 1], 1e-12))
 
-                for j, fnm in enumerate(feat_names):
-                    tot_v = float(beta_tot[j])
-                    dir_v = float(beta_ow[j])
-                    comp_v = tot_v - dir_v
-                    z_ow = dir_v / se_ow[j]
-                    p_ow = float(2.0 * stats.norm.sf(abs(z_ow)))
-                    oob_rows.append({
-                        "sg_target": tgt,
-                        "hto": hto_v,
-                        "layer": layer_name,
-                        "feature": fnm,
-                        "n_pert": int(is_p.sum()),
-                        "n_nt": int((1 - is_p).sum()),
-                        "ess_pert": ess_pert,
-                        "ess_nt": ess_nt,
-                        "clip_frac_pert": clip_frac_pert,
-                        "clip_frac_nt": clip_frac_nt,
-                        "propensity_q05": prop_q05,
-                        "propensity_q95": prop_q95,
-                        "smd_act_before": float(smd_before),
-                        "smd_act_after_ow": float(smd_after),
-                        "total_effect": tot_v,
-                        "within_state_ow_effect": dir_v,
-                        "compositional_shift": comp_v,
-                        "frac_within_state": float(dir_v / tot_v) if abs(tot_v) > 1e-4 else np.nan,
-                        "se_ow": float(se_ow[j]),
-                        "p_ow": p_ow,
-                    })
+                    for j, fnm in enumerate(feat_names):
+                        tot_v = float(beta_tot[j])
+                        dir_v = float(beta_ow[j])
+                        comp_v = tot_v - dir_v
+                        z_ow = dir_v / se_ow[j]
+                        p_ow = float(2.0 * stats.norm.sf(abs(z_ow)))
+                        oob_rows.append({
+                            "activation_score": score_name,
+                            "sg_target": tgt,
+                            "hto": hto_v,
+                            "layer": layer_name,
+                            "feature": fnm,
+                            "n_pert": int(is_p.sum()),
+                            "n_nt": int((1 - is_p).sum()),
+                            "ess_pert": ess_pert,
+                            "ess_nt": ess_nt,
+                            "clip_frac_pert": clip_frac_pert,
+                            "clip_frac_nt": clip_frac_nt,
+                            "propensity_q05": prop_q05,
+                            "propensity_q95": prop_q95,
+                            "smd_act_before": float(smd_before),
+                            "smd_act_after_ow": float(smd_after),
+                            "total_effect": tot_v,
+                            "within_state_ow_effect": dir_v,
+                            "compositional_shift": comp_v,
+                            "frac_within_state": float(dir_v / tot_v) if abs(tot_v) > 1e-4 else np.nan,
+                            "se_ow": float(se_ow[j]),
+                            "p_ow": p_ow,
+                        })
 
+    pd.DataFrame(nearest_rows).to_csv(os.path.join(OUT_DIR, "exp04_nearest_control.tsv"), sep="\t", index=False)
     df_oob = pd.DataFrame(oob_rows)
     # Diagnostic BH across all 252 rows (raw p_ow preserved)
     from statsmodels.stats.multitest import multipletests
-    df_oob["bh_q_252"] = multipletests(df_oob["p_ow"].to_numpy(), method="fdr_bh")[1]
+    df_oob["bh_q_252"] = df_oob.groupby("activation_score")["p_ow"].transform(
+        lambda p: multipletests(p, method="fdr_bh")[1])
+    df_oob["attenuation_percent"] = 100 * (1 - df_oob["frac_within_state"])
+    df_oob[df_oob.activation_score == "ADT"].to_csv(os.path.join(OUT_DIR, "exp04_adt_score_decomposition.tsv"), sep="\t", index=False)
+    sensitivity = df_oob.loc[(df_oob.sg_target == "MED12") & (df_oob.hto == "Stimulated_Teff")
+                             & df_oob.feature.isin(["IL2RA", "PTPN22", "SLA", "Hu.CD272"]),
+                             ["activation_score", "feature", "total_effect", "within_state_ow_effect",
+                              "attenuation_percent", "p_ow", "bh_q_252"]]
+    df_oob = df_oob[df_oob.activation_score == "RNA"]
     df_oob.to_csv(os.path.join(OUT_DIR, "exp04_citeseq_oob_decomposition.tsv"), sep="\t", index=False)
     print(f"[exp04] Overlap-weighted decomposition saved ({len(df_oob)} rows).", flush=True)
     return {
+        "stimulated_MED12_score_sensitivity": sensitivity.to_dict(orient="records"),
         "heldout_rna_act_auroc": held_auc,
         "heldout_rna_fold_auroc": fold_aucs,
         "top300_fold_jaccard": top_jaccard,
@@ -459,6 +494,7 @@ def main() -> None:
     gw_a6 = pd.read_csv(os.path.join(OUT_DIR, "exp01_genomewide_ACTIVE_6_Rest_vs_Stim48hr.tsv"), sep="\t")
     cand_sets = {
         "strict_25": sorted(gw_h7.loc[(gw_h7["npos_lo_pool"] == 7) & (gw_h7["npos_hi_pool"] == 0), "gene"].tolist()),
+        "strict_reciprocal": sorted(gw_a6.loc[(gw_a6.npos_lo_dm == 0) & (gw_a6.npos_hi_dm == 6), "gene"]),
         "strict_a6": sorted(gw_a6.loc[(gw_a6["npos_lo_dm"] == 6) & (gw_a6["npos_hi_dm"] == 0), "gene"].tolist()),
         "fdr_p2n": sorted(gw_a6.loc[gw_a6["fdr_pos_to_neg"], "gene"].tolist()),
         "fdr_n2p": sorted(gw_a6.loc[gw_a6["fdr_neg_to_pos"], "gene"].tolist()),

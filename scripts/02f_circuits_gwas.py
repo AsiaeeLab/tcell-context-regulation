@@ -8,6 +8,7 @@ Outputs in RESULTS_DIR:
   - exp06_circuit_pathways.tsv
   - exp06_arce_cytokine_aicd.tsv
 """
+from itertools import product
 import json
 import os
 import sys
@@ -93,12 +94,16 @@ def matched_enrichment(gw_df: pd.DataFrame, target_set: set, query_set: set, n_p
     bg_idx = np.where(~in_tgt)[0]
     tgt_idx = np.where(in_tgt)[0]
     pools = [bg_idx[np.argsort((bz.iloc[bg_idx].to_numpy() - bz.iloc[ti]) ** 2 + (iz.iloc[bg_idx].to_numpy() - iz.iloc[ti]) ** 2)[:50]] for ti in tgt_idx]
+    # Independent uniform draws, one per 50-neighbor pool: exact Poisson-binomial tail.
+    probs = in_qry[np.stack(pools)].mean(axis=1)
+    pmf = np.array([1.0])
+    for prob in probs:
+        pmf = np.convolve(pmf, [1 - prob, prob])
+    p_exact = float(pmf[obs_hits:].sum())
+    e_hits = float(probs.sum())
     rng = np.random.default_rng(seed)
-    null_hits = np.empty(n_perm)
-    for b in range(n_perm):
-        picks = np.array([rng.choice(pl) for pl in pools])
-        null_hits[b] = in_qry[picks].sum()
-    e_hits = float(null_hits.mean())
+    choices = rng.integers(0, 50, size=(n_perm, k_tgt))
+    null_hits = in_qry[np.stack(pools)[np.arange(k_tgt), choices]].sum(axis=1)
     p_emp = float((1 + (null_hits >= obs_hits).sum()) / (n_perm + 1))
     # Fisher against all expressed background too
     a = obs_hits
@@ -110,9 +115,13 @@ def matched_enrichment(gw_df: pd.DataFrame, target_set: set, query_set: set, n_p
         "k_target": k_tgt,
         "query_in_bg": int(in_qry.sum()),
         "obs_hits": obs_hits,
-        "expected_matched_hits": e_hits,
-        "fold_enrichment_matched": float(obs_hits / max(e_hits, 1e-6)),
+        "expected_matched_hits_exact": e_hits,
+        "fold_enrichment_matched_exact": float(obs_hits / e_hits) if e_hits else np.nan,
+        "expected_matched_hits": float(null_hits.mean()),
+        "fold_enrichment_matched": float(obs_hits / max(null_hits.mean(), 1e-6)),
         "p_matched": p_emp,
+        "p_matched_mc_5000": p_emp,
+        "p_matched_exact": p_exact,
         "fisher_OR": float(or_f),
         "fisher_p": float(p_f),
         "hit_genes": sorted(genes[in_tgt & in_qry].tolist()),
@@ -198,11 +207,10 @@ def main() -> None:
         ("Reactome_2022", "Cytokine Signaling In Immune System R-HSA-1280215"),
     ]
     # Also build union of major autoimmune GWAS traits from GWAS_Catalog_2023
-    ai_union = set()
-    ai_kws = ("rheumatoid arthritis", "inflammatory bowel disease", "crohn", "ulcerative colitis", "type 1 diabetes", "multiple sclerosis", "systemic lupus erythematosus")
-    for (lib, term), gs in ext_sets.items():
-        if lib == "GWAS_Catalog_2023" and any(kw in term.lower() for kw in ai_kws):
-            ai_union |= gs
+    disease_terms = ["Rheumatoid Arthritis", "Inflammatory Bowel Disease", "Crohn's Disease",
+                     "Ulcerative Colitis", "Type 1 Diabetes", "Multiple Sclerosis",
+                     "Systemic Lupus Erythematosus"]
+    ai_union = set.union(*(ext_sets["GWAS_Catalog_2023", term] for term in disease_terms))
     ext_rows = []
     for cname, tset in [("strict_25", strict_25), ("strict_72", strict_a6), ("fdr_pos_to_neg", fdr_p2n)]:
         for lib, term in target_terms:
@@ -219,11 +227,23 @@ def main() -> None:
                 ext_rows.append(r)
         if ai_union:
             r = matched_enrichment(gw_a6, tset, ai_union, n_perm=5000, seed=6000 + len(ext_rows))
+            r["expected_matched_hits"] = r["expected_matched_hits_exact"]
+            r["fold_enrichment_matched"] = r["fold_enrichment_matched_exact"]
+            r["p_matched"] = r["p_matched_exact"]
             r.update({"library": "GWAS_Catalog_2023", "term": "Autoimmune_GWAS_Union_7traits", "gene_class": cname, "hit_genes_str": ",".join(r.pop("hit_genes", []))})
             ext_rows.append(r)
     pd.DataFrame(ext_rows).to_csv(os.path.join(OUT_DIR, "exp06_external_geneset_enrichment.tsv"), sep="\t", index=False)
 
     # Integrate Arce functional cytokine (S12 Luminex) & AICD apoptosis (MOESM8) readouts
+    def donor_tests(frame, group, value):
+        paired = frame.groupby(["Donor", group])[value].mean().unstack()[["MED12", "AAVS1"]].dropna()
+        differences = (paired.MED12 - paired.AAVS1).to_numpy()
+        signs = np.array(list(product([-1, 1], repeat=len(differences))))
+        return {"n_paired_donors": len(paired), "n_donors_decreasing": int((differences < 0).sum()),
+                "paired_diff": float(differences.mean()),
+                "p_paired_donor": float(stats.ttest_1samp(differences, 0).pvalue),
+                "p_exact_donor_sign_flip": float(np.mean(np.abs(signs @ differences) >= abs(differences.sum()) - 1e-12))}
+
     s12 = pd.read_excel(os.path.join(MOESM_DIR, "2023-10-17819C-S12_Cytokine_luminex_results.xlsx"))
     func_rows = []
     for (ct, cond, cyt), grp in s12.groupby(["Cell_Type", "condition", "Cytokine"]):
@@ -233,6 +253,7 @@ def main() -> None:
             t_s, p_v = stats.ttest_ind(np.log2(med12_v + 1.0), np.log2(aavs_v + 1.0), equal_var=False)
             l2fc = float(np.mean(np.log2(med12_v + 1.0)) - np.mean(np.log2(aavs_v + 1.0)))
             func_rows.append({
+                **donor_tests(grp.assign(log_concentration=np.log2(grp["concentration (pg/mL)"] + 1)), "KO", "log_concentration"),
                 "assay": "Luminex_Cytokine",
                 "cell_type": ct,
                 "condition": cond,
@@ -257,15 +278,29 @@ def main() -> None:
                 "feature": "Caspase3_7_pos_pct",
                 "mean_AAVS1": float(np.mean(aavs_v)),
                 "mean_MED12_KO": float(np.mean(med12_v)),
-                "log2fc_MED12_vs_AAVS1": float(np.mean(med12_v) - np.mean(aavs_v)),
+                **donor_tests(grp, "Gene", apop_col),
+                "caspase_difference_pp": float(np.mean(med12_v) - np.mean(aavs_v)),
+                "caspase_ratio_AAVS1_over_MED12": float(np.mean(aavs_v) / np.mean(med12_v)),
+                "live_count_ratio_MED12_over_AAVS1": float(grp.loc[grp.Gene == "MED12", "Live_total | Count"].mean() /
+                                                          grp.loc[grp.Gene == "AAVS1", "Live_total | Count"].mean()),
                 "p_val": float(p_v),
             })
 
     df_func = pd.DataFrame(func_rows)
+    from statsmodels.stats.multitest import multipletests
+    lum = df_func.assay == "Luminex_Cytokine"
+    df_func.loc[lum, "q_paired_donor_within_lineage_state"] = df_func[lum].groupby(
+        ["cell_type", "condition"])["p_paired_donor"].transform(lambda v: multipletests(v.fillna(1), method="fdr_bh")[1])
     df_func.to_csv(os.path.join(OUT_DIR, "exp06_arce_cytokine_aicd.tsv"), sep="\t", index=False)
 
     # Also test IL2RA / PTPN22 / LAG3 / CD27 / NCOA3 / MAP3K8 autoimmune GWAS context
     summary = {
+        "exact_GWAS_terms": disease_terms,
+        "seven_disease_enrichment": [row for row in ext_rows if row["library"] == "GWAS_Catalog_2023"],
+        "apoptosis_72h_top_dose": df_func.loc[df_func.condition == "72_2.5",
+            ["mean_AAVS1", "mean_MED12_KO", "caspase_difference_pp", "caspase_ratio_AAVS1_over_MED12",
+             "live_count_ratio_MED12_over_AAVS1", "n_paired_donors", "n_donors_decreasing",
+             "p_paired_donor", "p_exact_donor_sign_flip"]].iloc[0].to_dict(),
         "n_strict25": len(strict_25),
         "n_fdr_p2n": len(fdr_p2n),
         "n_fdr_n2p": len(fdr_n2p),
@@ -274,7 +309,7 @@ def main() -> None:
         "autoimmune_loci_in_strict25": sorted(strict_25 & set(AUTOIMMUNE_LOCI.keys())),
         "autoimmune_loci_details": {g: AUTOIMMUNE_LOCI[g] for g in sorted((fdr_p2n | strict_25 | state_amp_neg) & set(AUTOIMMUNE_LOCI.keys()))},
         "top_matched_enrichments": df_path[df_path["p_matched"] < 0.05].to_dict(orient="records"),
-        "luminex_significant": df_func[(df_func["assay"] == "Luminex_Cytokine") & (df_func["p_val"] < 0.05)].to_dict(orient="records"),
+        "luminex_significant": json.loads(df_func[(df_func["assay"] == "Luminex_Cytokine") & (df_func["q_paired_donor_within_lineage_state"] < 0.05)].to_json(orient="records", double_precision=15)),
     }
     with open(os.path.join(OUT_DIR, "exp06_summary.json"), "w") as fh:
         json.dump(summary, fh, indent=2)

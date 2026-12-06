@@ -11,7 +11,7 @@
 
 <meta name="author" content="Amir Asiaee" />
 
-<meta name="date" content="2026-11-29" />
+<meta name="date" content="2026-12-04" />
 
 <title>00. Master Study Index: Context-Gated Sign Reversal of Mediator Kinase and SAGA Core Control Shapes Human CD4+ T Cell Circuits</title>
 
@@ -1821,101 +1821,85 @@ Cell Circuits</h1>
 <h3 class="subtitle">Human-like exploratory walkthrough and chained
 reproducible report suite (01 -&gt; 04)</h3>
 <h4 class="author">Amir Asiaee</h4>
-<h4 class="date">November 29, 2026</h4>
+<h4 class="date">December 04, 2026</h4>
 
 </div>
 
 
 <div id="executive-summary" class="section level1" number="1">
 <h1><span class="header-section-number">1</span> Executive Summary</h1>
-<p><strong>Bottom line: Perturbing structural Mediator kinase
-(<em>MED12</em>, <em>CCNC</em>) and SAGA core/HAT (<em>TADA1</em>,
-<em>TAF6L</em>, <em>SUPT20H</em>, shared SAGA/ATAC <em>SGF29</em>, and
-<em>TAF5L</em>) subunits induces a broad, bidirectional context-gated
-sign reversal across primary human CD4+ T cells—elevating targets in
-quiescence yet lowering them after 48 h T cell receptor stimulation—that
-replicates across arrayed Cas9 knockouts and single-cell
-Perturb-CITE-seq surface receptors, separates activation-coupled
-<em>IL2RA</em> attenuation (<code>78.0%</code>) from persistent
-within-state checkpoint control (<em>PTPN22</em>, <em>SLA</em>,
-<em>MICAL2</em>, <em>NCOA3</em>, BTLA), and links concordant enhancer
-remodeling (<span class="math inline">\(r = 0.702\)</span>) and a
-state-specific TF relay to autoimmune risk genes, cytokine polarization,
-and fourfold apoptosis resistance.</strong></p>
-<table>
-<colgroup>
-<col width="25%" />
-<col width="25%" />
-<col width="25%" />
-<col width="25%" />
-</colgroup>
+<pre class="r"><code>show_tbl(py$summary_table, caption = &quot;Quantitative checks across discovery, replication, activation matching and functional assays.&quot;)</code></pre>
+<table class="table table-striped table-hover table-condensed" style="width: auto !important; ">
+<caption>
+Quantitative checks across discovery, replication, activation matching
+and functional assays.
+</caption>
 <thead>
-<tr class="header">
-<th>Analytical Pillar</th>
-<th>Cohort &amp; Scope</th>
-<th>Headline Estimate</th>
-<th>Takeaway</th>
+<tr>
+<th style="text-align:left;">
+Measurement
+</th>
+<th style="text-align:left;">
+Estimate
+</th>
 </tr>
 </thead>
 <tbody>
-<tr class="odd">
-<td><strong>1. Joint Sham Census</strong></td>
-<td>Zhu Perturb-seq (<code>GSE314342</code>; <code>9,853</code> human
-genes + <code>PuroR</code>, <span class="math inline">\(B =
-10{,}000\)</span> shams)</td>
-<td><code>72</code> strict <span class="math inline">\(+\to-\)</span>
-(<span class="math inline">\(E[K_b]=1.84\)</span>) &amp; <code>42</code>
-<span class="math inline">\(-\to+\)</span> (<span class="math inline">\(E[K_b]=2.48\)</span>);
-<code>204</code>/<code>173</code> calibrated <span class="math inline">\(|z|&gt;2\)</span>;
-<code>151</code>/<code>114</code> Dual-BH;
-<code>60</code>/<code>24</code> exact directional IUT (<span class="math inline">\(P_{\mathrm{emp}} = 10^{-4}\)</span>)</td>
-<td>Bidirectional coactivator switching spans hundreds of human
-loci</td>
+<tr>
+<td style="text-align:left;">
+Both physical guides for every subunit
+</td>
+<td style="text-align:left;">
+11/72 forward and 5/42 reciprocal genes
+</td>
 </tr>
-<tr class="even">
-<td><strong>2. Complex Specificity</strong></td>
-<td><code>21</code> subunits across <code>7</code> complexes; <span class="math inline">\(B = 20{,}000\)</span> permutations</td>
-<td>Within-core <span class="math inline">\(r = 0.454\)</span>; Mediator
-kinase <span class="math inline">\(\Delta_{25} = -0.697\)</span> (<span class="math inline">\(P=10^{-4}\)</span>), SAGA core <span class="math inline">\(\Delta_{25} = -0.627\)</span> (<span class="math inline">\(P=5\times 10^{-5}\)</span>); Cas9 <em>MED12</em>
-<span class="math inline">\(&gt;\)</span> <em>MED31</em> <span class="math inline">\(&gt;\)</span> … <span class="math inline">\(\gg\)</span> <em>MED24</em></td>
-<td>Localized strictly to structural Mediator kinase &amp; SAGA
-core</td>
+<tr>
+<td style="text-align:left;">
+Fixed-panel donor intersections
+</td>
+<td style="text-align:left;">
+11, 10, 15 forward genes
+</td>
 </tr>
-<tr class="odd">
-<td><strong>3. Multi-Cohort &amp; Surface Replication</strong></td>
-<td>Arce Cas9 KO (<code>GSE276096</code>) &amp; Perturb-CITE-seq
-(<code>GSE278572</code>, <code>133,149</code> singlets)</td>
-<td>Cas9 <em>MED12</em> KO <span class="math inline">\(\Delta =
--0.471\)</span> (<code>13/25</code> flips); CITE-seq <em>MED12</em>
-<span class="math inline">\(\Delta = -0.327\)</span>, <em>TAF5L</em>
-<span class="math inline">\(\Delta = -0.058\)</span>; <code>5</code>
-dual-metric surface ADTs (CD7, CD226, BTLA, TCR<span class="math inline">\(\alpha\beta\)</span>, CD48)</td>
-<td>Replicates across complete knockout &amp; single-cell surface
-protein</td>
+<tr>
+<td style="text-align:left;">
+Surface proteins passing both guides and directional BH
+</td>
+<td style="text-align:left;">
+Hu.CD272, Hu.CD7
+</td>
 </tr>
-<tr class="even">
-<td><strong>4. State Decomposition (<span class="math inline">\(S_{\mathrm{RNA}}\)</span>)</strong></td>
-<td>Perturb-CITE-seq Teff (nested OOF <code>AUROC = 0.9959</code>,
-Jaccard <code>0.835</code>, <code>|SMD| &lt;= 0.010</code>)</td>
-<td>Stimulated <em>IL2RA</em> mRNA <code>78.0%</code> attenuated (<span class="math inline">\(\beta_{\mathrm{OW}} = -0.0267, P=0.346\)</span>);
-<em>MICAL2</em> <code>-0.3666</code>, <em>NCOA3</em>
-<code>-0.0941</code>, <em>SLA</em> <code>-0.0876</code>, <em>PTPN22</em>
-<code>-0.0449</code>, BTLA <code>-0.0816</code> retained</td>
-<td>Separates global activation lag from persistent checkpoint
-control</td>
+<tr>
+<td style="text-align:left;">
+Non-targeting guide pairs producing at least five threshold calls
+</td>
+<td style="text-align:left;">
+5/36
+</td>
 </tr>
-<tr class="odd">
-<td><strong>5. Chromatin, TF Relay &amp; Circuits</strong></td>
-<td><code>22,730</code> H3K27ac peaks, <code>8,175</code> RNAPII PI
-genes, <code>SEL120-34A</code>, <code>GSE138767</code>,
-Luminex/AICD</td>
-<td>H3K27ac <em>MED12</em>–<em>TAF5L</em> <span class="math inline">\(r
-= 0.702\)</span> (<code>0</code> IP-MS hits); Hallmark IL-2/STAT5
-<code>5.57x</code>, GWAS <code>2.97x</code>, curated <code>40.1x</code>;
-<em>IL-10</em> <code>-5.43</code>, <em>CXCL10</em> <code>+4.19</code>,
-<code>4.2x</code> AICD resistance (<span class="math inline">\(P=0.018\)</span>)</td>
-<td>Links structural scaffolding &amp; TF handoff to autoimmune risk
-&amp; survival</td>
+<tr>
+<td style="text-align:left;">
+Stimulated IL2RA attenuation
+</td>
+<td style="text-align:left;">
+RNA score 76.68% and ADT score 1.32%
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+H3K27ac target coverage
+</td>
+<td style="text-align:left;">
+133/151 mapped genes
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Top-dose 72 h caspase and live-cell outcomes
+</td>
+<td style="text-align:left;">
+-13.64 percentage points; 1.42× live-cell count
+</td>
 </tr>
 </tbody>
 </table>
@@ -2005,7 +1989,7 @@ coactivator depletion elevates its expression in resting T cells (<span class="m
 yet reduces it after stimulation (<span class="math inline">\(\mathrm{sgnE}_{\mathrm{Stim}, g} &lt; 0\)</span>),
 and <strong>repression-to-activation (<span class="math inline">\(-\to+\)</span>) reversal</strong> under the
 opposite polarity.</p>
-<p><strong>2. Joint full-genome non-targeting sham calibration and exact
+<p><strong>2. Joint full-genome non-targeting sham calibration and
 composite-null directional IUT.</strong> Because resting and stimulated
 contrasts share the same <code>NTC</code> cell pool and donor weights,
 marginal two-arm tests inflate false-positive intersections. For sham
@@ -2260,14 +2244,14 @@ Yang kinetics, TF relay, Hallmark/GWAS, Luminex/AICD</td>
 <h1><span class="header-section-number">5</span> End-to-End Verification
 Status (Propagated from Report 04)</h1>
 <pre class="r"><code>if (nrow(py$verify_tbl) &gt; 0) {
-  show_tbl(py$verify_tbl, caption = &quot;Table 0.1: Live verification checks propagated from Report 04 confirming exact manuscript agreement.&quot;)
+  show_tbl(py$verify_tbl, caption = &quot;Table 0.1: Live verification checks propagated from Report 04 for the quantitative outputs.&quot;)
 } else {
   cat(&quot;Run Reports 01 through 04 first to populate step04_manuscript_verification.tsv.\n&quot;)
 }</code></pre>
 <table class="table table-striped table-hover table-condensed" style="width: auto !important; ">
 <caption>
-Table 0.1: Live verification checks propagated from Report 04 confirming
-exact manuscript agreement.
+Table 0.1: Live verification checks propagated from Report 04 for the
+quantitative outputs.
 </caption>
 <thead>
 <tr>
@@ -2307,7 +2291,7 @@ PASS
 </tr>
 <tr>
 <td style="text-align:left;">
-Calibrated |z|&gt;2 (+-&gt;- / –&gt;+) counts
+Calibrated |z|&gt;2 feature counts (reciprocal includes PuroR)
 </td>
 <td style="text-align:left;">
 PASS
@@ -2329,7 +2313,7 @@ PASS
 </tr>
 <tr>
 <td style="text-align:left;">
-Exact composite-null directional IUT (+-&gt;- / –&gt;+)
+Gaussian-tail composite-null directional IUT (+-&gt;- / –&gt;+)
 </td>
 <td style="text-align:left;">
 PASS
@@ -2368,7 +2352,7 @@ Stimulated IL2RA mRNA attenuation (%)
 PASS
 </td>
 <td style="text-align:left;">
-78.0% (beta_OW=-0.0267, P=0.346)
+76.7% (beta_OW=-0.0283, P=0.317)
 </td>
 </tr>
 <tr>

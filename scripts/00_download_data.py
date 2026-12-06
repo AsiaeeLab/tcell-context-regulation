@@ -43,6 +43,7 @@ ASSETS = [
     ("gwcd4i-upstream", "data_sharing_readme.md", f"{S3_BASE}/data_sharing_readme.md"),
     ("gwcd4i-upstream", "GWCD4i.pseudobulk_merged.h5ad", f"{S3_BASE}/GWCD4i.pseudobulk_merged.h5ad"),
     ("gwcd4i-upstream", "GWCD4i.DE_stats.by_guide.h5mu", f"{S3_BASE}/GWCD4i.DE_stats.by_guide.h5mu"),
+    ("gwcd4i-upstream", "GWCD4i.DE_stats.h5ad", f"{S3_BASE}/GWCD4i.DE_stats.h5ad"),
     # 2. GSE276096 (Arce Cas9 KO RNA-seq)
     ("gse276096", "GSE276096_dedup_counts_all.csv.gz",
      "https://ftp.ncbi.nlm.nih.gov/geo/series/GSE276nnn/GSE276096/suppl/GSE276096_dedup_counts_all.csv.gz"),
@@ -154,11 +155,14 @@ def main() -> None:
     session = requests.Session()
     session.headers.update({"User-Agent": "tcell-context-regulation-downloader/1.0"})
     manifest = {"datasets": {}}
+    failed = []
     for sub, fname, url in ASSETS:
         dest = data_dir / sub / fname
         status = download_file(session, url, dest, force=args.force)
         print(f"[{status:10s}] {sub}/{fname}", flush=True)
-        if status != "FAILED" and fname == "41586_2024_8314_MOESM3_ESM.zip":
+        if status.startswith("FAILED"):
+            failed.append(f"{sub}/{fname}")
+        if not status.startswith("FAILED") and fname == "41586_2024_8314_MOESM3_ESM.zip":
             unzip_dir = data_dir / "arce-moesm3-unzipped"
             if not unzip_dir.exists():
                 with zipfile.ZipFile(dest) as z:
@@ -173,6 +177,8 @@ def main() -> None:
     out_json = data_dir / "data_manifest.json"
     out_json.write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"Wrote {out_json}")
+    if failed:
+        raise SystemExit("Download failed for " + ", ".join(failed))
 
 
 if __name__ == "__main__":

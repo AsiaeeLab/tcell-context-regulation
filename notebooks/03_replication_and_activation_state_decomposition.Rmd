@@ -179,6 +179,7 @@ adt_piv["dual_flip_002"] = (
     (adt_piv["clr_diff_Resting_Teff"] > 0.02) & (adt_piv["clr_diff_Stimulated_Teff"] < -0.02) &
     (adt_piv["dsb_diff_Resting_Teff"] > 0) & (adt_piv["dsb_diff_Stimulated_Teff"] < 0)
 )
+adt_piv = adt_piv.merge(adt_med12[adt_med12.hto == "Resting_Teff"][["antibody", "validated", "directional_iut_q_130"]], on="antibody")
 adt_focus = adt_piv[adt_piv["antibody"].isin([
     "Hu.CD7", "Hu.CD226_11A8", "Hu.CD272", "Hu.TCR.AB", "Hu.CD48",
     "Hu.CD134", "Hu.CD122", "Hu.CD319", "Hu.CD11a", "Hu.CD25", "Hu.CD27"
@@ -186,16 +187,16 @@ adt_focus = adt_piv[adt_piv["antibody"].isin([
 ```
 
 ```{r show-adt, fig.height=5.8, fig.width=10}
-show_tbl(py$adt_focus |> select(antibody, clr_diff_Resting_Teff, clr_diff_Stimulated_Teff, clr_shift, dsb_diff_Resting_Teff, dsb_diff_Stimulated_Teff, dual_flip_002) |>
+show_tbl(py$adt_focus |> select(antibody, clr_diff_Resting_Teff, clr_diff_Stimulated_Teff, clr_shift, dsb_diff_Resting_Teff, dsb_diff_Stimulated_Teff, dual_flip_002, validated, directional_iut_q_130) |>
            mutate(across(where(is.numeric), ~round(.x, 4))),
          caption = "Table 3.5: Surface antibody reprogramming under MED12 CRISPRi in Perturb-CITE-seq Teff.")
 
-p_adt1 <- ggplot(py$adt_piv, aes(x = clr_diff_Resting_Teff, y = clr_diff_Stimulated_Teff, color = dual_flip_002)) +
+p_adt1 <- ggplot(py$adt_piv, aes(x = clr_diff_Resting_Teff, y = clr_diff_Stimulated_Teff, color = factor(as.logical(validated), levels = c(FALSE, TRUE)))) +
   geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
   geom_vline(xintercept = 0, linetype = "dashed", color = GRAY) +
   geom_point(alpha = 0.8, size = 2) +
   scale_color_manual(values = c("FALSE" = "grey65", "TRUE" = NAVY),
-                     labels = c("FALSE" = "Other ADTs", "TRUE" = "Dual-metric (+->-, |delta|>0.02)")) +
+                     labels = c("FALSE" = "Other ADTs", "TRUE" = "Both guides and directional BH")) +
   labs(title = "Surface proteome shifts across 130 non-isotype ADTs",
        x = "Resting Teff (delta CLR vs Non-Targeting)", y = "Stimulated Teff (delta CLR vs Non-Targeting)", color = "Class")
 
@@ -211,7 +212,7 @@ p_adt2 <- ggplot(py$adt_piv, aes(x = clr_diff_Stimulated_Teff, y = dsb_diff_Stim
 
 **What do we see?**
 
-> Table 3.5 and Panels A–B extend polarity reversal directly to the T cell surface proteome. Across 130 quality-filtered non-isotype ADTs, `CLR` and isotype-referenced $\log_2$ (`dsb_diff`) normalizations agree closely (Panel B), and five surface receptors—`Hu.CD7` (`+0.1699` $\to$ `-0.2615`), `Hu.CD226_11A8` (`+0.2892` $\to$ `-0.0554`), `Hu.CD272`/BTLA (`+0.0442` $\to$ `-0.0867`), `Hu.TCR.AB` (`+0.0848` $\to$ `-0.0433`), and `Hu.CD48` (`+0.0796` $\to$ `-0.0419`)—flip polarity ($+\to-$) across both scaling metrics (with `Hu.CD11a` reversing on `CLR` alone). Meanwhile, partial CRISPRi leaves surface `Hu.CD25` protein above control at 48 h (`+0.2644` $\to$ `+0.1902`) despite *IL2RA* mRNA decline, and surface `Hu.CD27` remains steadily negative (`-0.1597` $\to$ `-0.1553`).
+> Table 3.5 reports the pooled magnitude screen and the guide-consistent, BH-adjusted test. The surface plot highlights the two validated antibodies.
 
 **Decision point:**
 
@@ -230,7 +231,7 @@ A crucial alternative hypothesis could explain part or all of the stimulated dow
 ```{python trajectory-and-ow}
 e4_sum    = json.loads(resolve_res("exp04_summary.json").read_text())
 traj_df   = pd.read_csv(resolve_res("exp04_gwcd4i_trajectory_compression.tsv"), sep="\t")
-scores_df = pd.read_parquet(resolve_cache("exp04_citeseq_plot_scores.parquet"))
+scores_df = pd.read_parquet(resolve_res("exp04_citeseq_plot_scores.parquet"))
 scores_sub = scores_df[scores_df["sg_target"].isin(["MED12", "Non-Targeting"]) & scores_df["hto"].isin(["Resting_Teff", "Stimulated_Teff"])].copy()
 
 dec_df = pd.read_csv(resolve_res("exp04_citeseq_oob_decomposition.tsv"), sep="\t")
@@ -239,6 +240,8 @@ dec_stim = dec_df[(dec_df["sg_target"] == "MED12") & (dec_df["hto"].isin(["Stimu
      "within_state_ow_effect", "compositional_shift", "frac_within_state", "p_ow"]
 ].copy()
 dec_show = dec_stim[(dec_stim["hto"] == "Stimulated_Teff") | (dec_stim["feature"] == "IL2RA")].sort_values(["hto", "within_state_ow_effect"])
+
+score_sensitivity = pd.DataFrame(json.loads(resolve_res("exp04_summary.json").read_text())["citeseq_state_matching"]["stimulated_MED12_score_sensitivity"])
 
 # Compute delta linear & spline R^2 directly on traj_df
 y_del = traj_df["delta_dm"].to_numpy()
@@ -286,6 +289,8 @@ show_tbl(py$dec_show |> mutate(
          ),
          caption = "Table 3.7: Strictly nested OOF S_RNA overlap-weighted decomposition in Perturb-CITE-seq Teff (MED12 vs Non-Targeting).")
 
+show_tbl(py$score_sensitivity, caption = "Stimulated MED12 contrasts under RNA-score and ADT-score overlap weighting.")
+
 p_tr <- ggplot(py$traj_plot, aes(x = induction, y = delta_dm, color = Group)) +
   geom_hline(yintercept = 0, linetype = "dashed", color = GRAY) +
   geom_point(aes(alpha = Group == "Background"), size = 1.4) +
@@ -315,11 +320,11 @@ p_ow <- ggplot(py$dec_show |> filter(hto == "Stimulated_Teff", layer == "RNA" | 
 
 **What do we see?**
 
-> Tables 3.6–3.7 and Panels A–C resolve the activation-compression confounder cleanly. First, in Zhu Perturb-seq (Table 3.6, Panel A), physiological TCR induction accounts for only `7.0%` of linear variance ($R^2 = 0.070$) and `9.5%` of 7-knot B-spline variance ($R^2 = 0.095$) in genome-wide 6-subunit context shifts ($\Delta$), leaving `58/151` Dual-BH $+\to-$ loci (including *RHOB*, *SLA*, *MICAL2*, *MAP3K8*, *TGFBR2*) far exceeding smooth-fit expectations ($z_{\mathrm{resid},\Delta} < -2$). Second, in Perturb-CITE-seq Teff, the strictly nested out-of-fold activation classifier achieves held-out `AUROC = 0.9959` (RNA; top-300 fold Jaccard `0.835`) and `0.9996` (ADT). Before matching (Panel B), *MED12* knockdown elevates resting $S_{\mathrm{RNA}}$ (`SMD = +0.583`) and compresses stimulated $S_{\mathrm{RNA}}$ (`SMD = -0.343`). Overlap weighting balances activation scores to `|SMD| <= 0.010` (`+0.010` Rest, `+0.003` Stim). At matched activation levels (Table 3.7, Panel C), stimulated *IL2RA* mRNA contrast attenuates by `78.0%` toward zero (from unweighted `Total = -0.1212` to $\beta_{\mathrm{OW}} = -0.0267$, $P_{\mathrm{OW}} = 0.346$; `43.4%` attenuation at rest). Conversely, strong negative within-state associations persist at *MICAL2* (`90.9%` retained, $\beta_{\mathrm{OW}} = -0.3666$, $P = 8.83 \times 10^{-103}$), *CD27* (`100.0%`, `-0.1222`, $P = 8.51 \times 10^{-28}$; ADT `-0.1617`), *NCOA3* (`77.5%`, `-0.0941`, $P = 9.06 \times 10^{-7}$), *SLA* (`120.8%`, `-0.0876`, $P = 1.18 \times 10^{-9}$), *PTPN22* (`78.6%`, `-0.0449`, $P = 0.0091$), `Hu.CD122` (`94.4%`, `-0.0461`, $P = 0.0018$), and surface `Hu.CD272`/BTLA (`94.1%`, `-0.0816`, $P = 1.45 \times 10^{-16}$), whereas *LAG3* mRNA shows an opposite-direction positive association under partial knockdown (`Total = +0.2424`, $\beta_{\mathrm{OW}} = +0.2617$).
+> Tables 3.6–3.7 report the corrected classifier and adjusted contrasts. The sensitivity table compares both activation scores on the same cells.
 
 **Decision point:**
 
-> Activation matching cleanly separates activation-coupled *IL2RA* attenuation (`78.0%`) from persistent within-state associations at *MICAL2*, *NCOA3*, *SLA*, *PTPN22*, *CD27*, and surface BTLA. Having exported `step03_ow_decomposition.tsv` and `step03_metrics.json` to `DERIVED_DIR`, we advance to [04. Chromatin Remodeling, TF Relay, Effector Circuits & Manuscript Verification](04_chromatin_tf_relay_and_effector_circuits.html).
+> The stimulated IL2RA estimate depends on the activation score. The PTPN22, SLA and BTLA contrasts remain negative under both scores.
 
 ---
 [← 02. Interaction Census & Modules](02_interaction_census_and_module_specificity.html) | [00. Master Index](00_index.html) | [Next: 04. Chromatin, TF Relay & Circuits →](04_chromatin_tf_relay_and_effector_circuits.html)

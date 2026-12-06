@@ -1,0 +1,14 @@
+panel	hours	criterion	observed_features	observed_human	PuroR	E_Kb	q99_Kb	max_Kb	P_emp
+ACTIVE_6	48	strict_pos_to_neg_dm_floor_0.00	72	72	0	1.843	7.0	21.0	9.999000099990002e-05
+ACTIVE_6	48	strict_neg_to_pos_dm_floor_0.00	42	42	0	2.476	8.0	18.0	9.999000099990002e-05
+ACTIVE_6	48	calib_pos_to_neg_z_2.0	204	204	0	4.0891	25.0	78.0	9.999000099990002e-05
+ACTIVE_6	48	calib_neg_to_pos_z_2.0	173	172	1	4.0786	26.0	91.0	9.999000099990002e-05
+ACTIVE_6	48	fdr_pos_to_neg	151	151	0				
+ACTIVE_6	48	fdr_neg_to_pos	114	114	0				
+ACTIVE_6	48	state_amplified_neg_deepening	62	62	0	0.014	1.0	6.0	9.999000099990002e-05
+ACTIVE_6	8	strict_pos_to_neg_dm_floor_0.00	16	16	0	1.898	7.0	25.0	0.00019998000199980003
+ACTIVE_6	8	calib_pos_to_neg_z_2.0	84	84	0	3.8029	22.0	66.0	9.999000099990002e-05
+ACTIVE_6	8	calib_neg_to_pos_z_2.0	93	93	0	4.7116	28.0	69.0	9.999000099990002e-05
+HIST_7	48	strict_pos_to_neg_pooled_floor_0.00	25	25	0	0.5576	3.0	8.0	9.999000099990002e-05
+HIST_7	48	strict_pos_to_neg_dm_floor_0.00	24	24	0	0.4496	3.0	7.0	9.999000099990002e-05
+HIST_7	48	strict_neg_to_pos_dm_floor_0.00	12	12	0	0.6474	3.0	15.0	0.00019998000199980003

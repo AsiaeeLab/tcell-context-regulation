@@ -243,38 +243,37 @@ def make_fig1() -> None:
     ax.barh(y_pos - h / 2, exp_vals, height=h, color=SLATE, alpha=0.8, label="Joint sham mean ($E[K_b]$)")
     ax.scatter(q99_vals, y_pos - h / 2, marker="|", s=90, color=ORANGE, zorder=5, lw=1.6, label="Sham 99th pct.")
     ax.scatter(max_vals, y_pos - h / 2, marker="D", s=24, color=CRIMSON, zorder=6, label=f"Sham max ({e1['n_sham_replicates']:,})")
-    for yp, ov, ev in zip(y_pos, obs_vals, exp_vals):
+    for index, (yp, ov, ev) in enumerate(zip(y_pos, obs_vals, exp_vals)):
         ratio = ov / max(ev, 1e-6)
-        ax.text(ov * 1.15, yp + h / 2, rf"{int(ov)} (${ratio:.0f}\times$)", va="center", ha="left", fontsize=9.5, color=DARK)
+        total_label = str(int(ov))
+        if index == 3:
+            human = ((df.gene != "PuroR") & (df.z_lo_dm < -2) & (df.z_hi_dm > 2)).sum()
+            total_label = f"{human} + PuroR"
+        ax.text(ov * 1.15, yp + h / 2, rf"{total_label} (${ratio:.0f}\times$)", va="center", ha="left", fontsize=9.5, color=DARK)
     ax.set_xscale("log")
     ax.set_xlim(0.3, max(obs_vals) * 28.0)
     ax.set_ylim(-0.6, len(null_specs) - 0.35)
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels_b, fontsize=9.6)
-    ax.set_xlabel("Gene count (log scale)")
+    ax.set_xlabel("Feature count (log scale)")
     ax.legend(loc="lower center", bbox_to_anchor=(0.45, 1.02), ncol=2, fontsize=9.6, handletextpad=0.3, columnspacing=0.7)
     ax.grid(True, axis="x")
 
     # Panel C: Donor, batch, guide & seed off-target robustness
     ax = fig.add_subplot(gs[1, 1])
     panel_tag(ax, "C", x=-0.38, y=1.10)
-    cats = ["Both guides flip", "Same-run 2-donor", r"$\geq 3/4$ donors", r"$0\times$ 10-mer seeds"]
-    s25_n = rob["strict_25_hist7_count"]
-    s72_n = rob["strict_active6_count"]
-    pct_25 = [
-        100.0 * rob["strict_25_both_guides_flip"] / s25_n,
-        100.0 * rob["strict_25_r2_same_run_flip"] / s25_n,
-        100.0 * rob["strict_25_ge3_donors_flip"] / s25_n,
-        100.0 * rob["strict_25_zero_10mer_seed_hits"] / s25_n,
-    ]
-    cnt_25 = [rob["strict_25_both_guides_flip"], rob["strict_25_r2_same_run_flip"], rob["strict_25_ge3_donors_flip"], rob["strict_25_zero_10mer_seed_hits"]]
-    pct_72 = [
-        100.0 * rob["strict_active6_both_guides_flip"] / s72_n,
-        100.0 * rob["strict_active6_r2_same_run_flip"] / s72_n,
-        100.0 * rob["strict_active6_ge3_donors_flip"] / s72_n,
-        100.0 * rob["strict_active6_zero_10mer_seed_hits"] / s72_n,
-    ]
-    cnt_72 = [rob["strict_active6_both_guides_flip"], rob["strict_active6_r2_same_run_flip"], rob["strict_active6_ge3_donors_flip"], rob["strict_active6_zero_10mer_seed_hits"]]
+    counts = pd.read_csv(os.path.join(RES, "exp01_guide_weight_retention.tsv"), sep="\t").set_index(["original_set", "method"])
+    cats = ["Guide-position means", "All physical guides", "Same-run 2 donors",
+            r"$\geq 3/4$ donors", r"$0\times$ 10-mer seeds"]
+    s25_n, s72_n = rob["strict_25_hist7_count"], rob["strict_active6_count"]
+    def retention(label, prefix):
+        return [counts.loc[(label, method), "retained"] for method in
+                ["subunit_averaged_guide_positions", "all_physical_guides"]] + [
+                    rob[prefix + suffix] for suffix in ("_r2_same_run_flip", "_ge3_donors_flip", "_zero_10mer_seed_hits")]
+    cnt_25 = retention("strict25", "strict_25")
+    cnt_72 = retention("strict72", "strict_active6")
+    pct_25 = 100 * np.array(cnt_25) / s25_n
+    pct_72 = 100 * np.array(cnt_72) / s72_n
 
     yc = np.arange(len(cats))[::-1]
     hc = 0.35
@@ -371,7 +370,9 @@ def make_fig2() -> None:
     y_p = np.arange(len(p_sorted))[::-1]
     neg_logp = -np.log10(np.maximum(p_sorted["perm_p_strict25_mean"].to_numpy(), 1e-6))
     bar_cols = [NAVY if "SAGA_Core" in m or "Mediator_Kinase_Active" in m else SLATE for m in p_sorted["module"]]
-    ax.barh(y_p, neg_logp, color=bar_cols, height=0.62)
+    ax.barh(y_p, neg_logp, color=bar_cols, height=0.62, label="Pseudobulk permutation")
+    ax.scatter(-np.log10(p_sorted.p_strict25_donor_sign_flip), y_p, marker="D", s=22,
+               color=ORANGE, zorder=4, label="Four-donor sign flip")
     ax.axvline(-np.log10(0.05), color=CRIMSON, ls="--", lw=1.0, label=r"$p = 0.05$")
     ax.set_yticks(y_p)
     short_mod = {
@@ -392,7 +393,7 @@ def make_fig2() -> None:
         ax.text(max(nlp, -np.log10(0.05)) + 0.14, yv, rf"$\Delta={r.obs_delta_strict25_mean:+.2f}$ ($p={fmt_p(r.perm_p_strict25_mean)}$)", va="center", ha="left", fontsize=9.3, color=DARK)
     ax.set_xlim(0, max(neg_logp) + 3.4)
     ax.set_xlabel(r"$-\log_{10}(P_{\mathrm{perm}})$ on 25-gene strict switching")
-    ax.legend(loc="lower right", fontsize=9.8)
+    ax.legend(loc="lower left", bbox_to_anchor=(0.10, 1.01), ncol=2, fontsize=7.5, columnspacing=0.6)
     ax.grid(True, axis="x")
 
     # Panel D: Orthogonal Cas9 KO allelic gradient across Mediator submodules (GSE276096 Teff)
@@ -507,11 +508,11 @@ def make_fig3() -> None:
     y_a = np.arange(len(sub_ab))[::-1]
     ax.axvline(0, color=DARK, lw=0.8, ls="--")
     resting, stimulated = sub_ab["Resting_Teff"], sub_ab["Stimulated_Teff"]
-    reversing = (resting > 0) & (stimulated < 0)
+    reversing = sub_ab.index.isin(med12_adt.loc[med12_adt.validated.eq(True), "antibody"])
     ax.hlines(y_a, resting, stimulated, color=SLATE, lw=1.5)
     ax.scatter(resting, y_a, color=NAVY, s=42, zorder=4, label="Resting")
     for mask, color, group in [(~reversing, ORANGE, "Stimulated"),
-                               (reversing, CRIMSON, "Stimulated, reversing")]:
+                               (reversing, CRIMSON, "Stimulated, validated")]:
         ax.scatter(stimulated[mask], y_a[mask], color=color, marker="s",
                    s=42, zorder=4, label=group)
     clean_ab = [a.replace("Hu.", "").replace("_11A8", "").replace("CD272", "BTLA (CD272)").replace("TCR.AB", r"TCR$\alpha\beta$") for a in sub_ab.index]
@@ -527,7 +528,7 @@ def make_fig3() -> None:
 
 def make_fig4() -> None:
     traj = pd.read_csv(os.path.join(RES, "exp04_gwcd4i_trajectory_compression.tsv"), sep="\t")
-    scores = pd.read_parquet(os.path.join(CACHE, "exp04_citeseq_plot_scores.parquet"))
+    scores = pd.read_parquet(os.path.join(RES, "exp04_citeseq_plot_scores.parquet"))
     dec = pd.read_csv(os.path.join(RES, "exp04_citeseq_oob_decomposition.tsv"), sep="\t")
     e4 = json.load(open(os.path.join(RES, "exp04_summary.json"), encoding="utf-8"))
 
@@ -608,6 +609,8 @@ def make_fig4() -> None:
 
     # Panel C & D: Overlap-weighted vs unadjusted sensitivity in Stimulated_Teff (MED12), separating RNA and ADT units across all 21 features
     gs_cd = gs[1, :].subgridspec(1, 2, width_ratios=[1.35, 1.0], wspace=0.52)
+    sens = pd.read_csv(os.path.join(RES, "exp04_adt_score_decomposition.tsv"), sep="\t")
+    sens = sens[(sens.sg_target == "MED12") & (sens.hto == "Stimulated_Teff")].set_index("feature")
     st_dec = dec[(dec["sg_target"] == "MED12") & (dec["hto"] == "Stimulated_Teff")].copy()
 
     # Panel C: All 14 assayed RNA features (log2(CP10K+1)), including LAG3
@@ -617,17 +620,18 @@ def make_fig4() -> None:
     y_r = np.arange(len(rna_df))[::-1]
     hd = 0.36
     ax_r.axvline(0, color=DARK, lw=0.8)
-    ax_r.barh(y_r + hd / 2, rna_df["within_state_ow_effect"], height=hd, color=NAVY, label=r"Overlap-weighted ($\beta_{\mathrm{OW}}$)")
-    ax_r.barh(y_r - hd / 2, rna_df["compositional_shift"], height=hd, color=ORANGE, label=r"Unadjusted minus $\beta_{\mathrm{OW}}$")
+    ax_r.barh(y_r + hd / 2, rna_df["within_state_ow_effect"], height=hd, color=NAVY, label=r"RNA-score OW")
+    ax_r.barh(y_r - hd / 2, rna_df["compositional_shift"], height=hd, color=ORANGE, label=r"Total minus RNA OW")
+    ax_r.scatter(sens.loc[rna_df.feature, "within_state_ow_effect"], y_r, marker="D", color=TEAL, zorder=4, s=13, label="ADT-score OW")
     for yv, r in zip(y_r, rna_df.itertuples()):
         sig = f"$p={fmt_p(r.p_ow)}$" if r.p_ow < 0.05 else f"ns ($p={r.p_ow:.2f}$)"
-        ax_r.text(0.32, yv, sig, va="center", ha="left", fontsize=9.5, color=CRIMSON if (r.p_ow < 0.05 and r.within_state_ow_effect < 0) else DARK)
+        ax_r.text(0.34, yv, sig, va="center", ha="left", fontsize=9.5, color=CRIMSON if (r.p_ow < 0.05 and r.within_state_ow_effect < 0) else DARK)
     ax_r.set_yticks(y_r)
     ax_r.set_yticklabels(rna_df["feature"], fontsize=9.5)
     ax_r.set_xlim(-0.42, 0.56)
     ax_r.set_ylim(-0.7, len(rna_df) - 0.35)
     ax_r.set_xlabel(r"Stimulated MED12 RNA ($\log_2(\mathrm{CP10K}+1)$)")
-    ax_r.legend(loc="lower center", bbox_to_anchor=(0.50, 1.01), ncol=2, fontsize=9.5)
+    ax_r.legend(loc="lower center", bbox_to_anchor=(0.50, 1.01), ncol=3, fontsize=8, columnspacing=0.6)
     ax_r.grid(True, axis="x")
 
     # Panel D: All 7 assayed Surface ADT features (CLR)
@@ -636,14 +640,17 @@ def make_fig4() -> None:
     adt_df = st_dec[st_dec["layer"] == "ADT"].sort_values("within_state_ow_effect")
     y_a = np.arange(len(adt_df))[::-1]
     ax_a.axvline(0, color=DARK, lw=0.8)
-    ax_a.barh(y_a + hd / 2, adt_df["within_state_ow_effect"], height=hd, color=NAVY, label=r"Overlap-weighted ($\beta_{\mathrm{OW}}$)")
-    ax_a.barh(y_a - hd / 2, adt_df["compositional_shift"], height=hd, color=ORANGE, label=r"Unadjusted minus $\beta_{\mathrm{OW}}$")
+    ax_a.barh(y_a + hd / 2, adt_df["within_state_ow_effect"], height=hd, color=NAVY, label=r"RNA-score OW")
+    ax_a.barh(y_a - hd / 2, adt_df["compositional_shift"], height=hd, color=ORANGE, label=r"Total minus RNA OW")
+    ax_a.scatter(sens.loc[adt_df.feature, "within_state_ow_effect"], y_a, marker="D", color=TEAL, zorder=4, s=13, label="ADT-score OW")
+    annotation_x = max(adt_df.within_state_ow_effect.max(), adt_df.compositional_shift.max(),
+                       sens.loc[adt_df.feature, "within_state_ow_effect"].max()) + 0.04
     for yv, r in zip(y_a, adt_df.itertuples()):
         sig = f"$p={fmt_p(r.p_ow)}$" if r.p_ow < 0.05 else f"ns ($p={r.p_ow:.2f}$)"
-        ax_a.text(0.26, yv, sig, va="center", ha="left", fontsize=9.5, color=CRIMSON if (r.p_ow < 0.05 and r.within_state_ow_effect < 0) else DARK)
+        ax_a.text(annotation_x, yv, sig, va="center", ha="left", fontsize=9.5, color=CRIMSON if (r.p_ow < 0.05 and r.within_state_ow_effect < 0) else DARK)
     ax_a.set_yticks(y_a)
     ax_a.set_yticklabels([f.replace("Hu.", "").replace("_HIT2", "").replace("CD272", "BTLA/CD272").replace("CD223", "LAG3/CD223") for f in adt_df["feature"]], fontsize=9.4)
-    ax_a.set_xlim(-0.42, 0.50)
+    ax_a.set_xlim(-0.42, annotation_x + 0.56)
     ax_a.set_ylim(-0.7, len(adt_df) - 0.35)
     ax_a.set_xlabel(r"Stimulated MED12 ADT ($\mathrm{CLR}$)")
     ax_a.grid(True, axis="x")
@@ -690,8 +697,8 @@ def make_fig5() -> None:
     m12_ratio = [sel["MED12"][str(t)] / sel["AAVS1"][str(t)] for t in tps]
     sel_ratio = [sel["SEL120"][str(t)] / sel["H2O"][str(t)] for t in tps]
     ax.axhline(1.0, color=DARK, lw=0.8, ls="--")
-    ax.plot(tps, m12_ratio, marker="o", lw=2.0, color=NAVY, label="MED12 KO / AAVS1")
-    ax.plot(tps, sel_ratio, marker="s", lw=2.0, color=ORANGE, label="SEL120-34A / H$_2$O")
+    ax.plot(tps, m12_ratio, marker="o", lw=2.0, color=NAVY, label="MED12 KO / AAVS1 (D8–D11)")
+    ax.plot(tps, sel_ratio, marker="s", lw=2.0, color=ORANGE, label="SEL120 / vehicle (D1–D7)")
     for t, mr, sr in zip(tps, m12_ratio, sel_ratio):
         if t in (0, 24, 48, 144):
             ax.text(t, mr + (0.10 if mr > sr else -0.14), rf"${mr:.2f}\times$", ha="center", va="center", fontsize=9.4, color=NAVY, fontweight="bold")
@@ -699,18 +706,16 @@ def make_fig5() -> None:
     # Annotate shared H3K27ac remodeling from GSE244035
     k27_r = e5["chromatin"]["k27_corr_all_peaks_stim"]["MED12_Stim_lfc"]["TAF5L_Stim_lfc"]
     k27_row = chrom.set_index("gene_class").loc["fdr_pos_to_neg"]
-    ax.text(0.45, 0.97,
-            rf"H3K27ac: MED12$\leftrightarrow$TAF5L $r={k27_r:.2f}$" + "\n" +
-            rf"Dual-BH $+ \rightarrow -$ $\Delta$H3K27ac = ${k27_row['mean_H3K27ac_MED12_Stim_lfc']:+.2f}$ ($p={fmt_p(k27_row['p_H3K27ac_MED12_Stim_vs_bg'])}$)" + "\n" +
-            "CD25 kinetics: 24–96 h divergence vs 144 h rebound",
-            transform=ax.transAxes, ha="center", va="top", fontsize=9.5,
-            bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor=LGRAY))
+    target_r = e5["chromatin"]["k27_corr_fdr_p2n_peaks_stim"]["MED12_Stim_lfc"]["TAF5L_Stim_lfc"]
+    ax.text(0.52, 0.98, f"H3K27ac peak r: all {k27_r:.3f}, targets {target_r:.3f}\n"
+            f"Mapped targets: {int(k27_row.n_mapped_H3K27ac_genes)}/{int(k27_row.n_genes)}",
+            transform=ax.transAxes, ha="center", va="top", fontsize=9)
     ax.margins(x=0.08)
     ax.set_xticks(tps)
     ax.set_ylim(0.45, 3.18)
     ax.set_xlabel("Time after TCR stimulation (h)")
     ax.set_ylabel("Surface CD25 MFI ratio")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.20), fontsize=9.4, ncol=2, columnspacing=0.8)
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.20), fontsize=8.2, ncol=2, columnspacing=0.6)
     ax.grid(True)
 
     # Panel C: GSE138767 0-24h activation kinetics
@@ -1052,11 +1057,12 @@ def make_fig6() -> None:
     ax.grid(True, axis="x")
 
     # Panel B: Functional Luminex Cytokines + AICD Apoptosis (Arce MED12 KO)
-    ax = fig.add_subplot(gs[0, 2])
+    panel_b = gs[0, 2].subgridspec(2, 1, height_ratios=[2.3, 1], hspace=0.65)
+    ax = fig.add_subplot(panel_b[0])
     panel_tag(ax, "B", x=-0.16, y=1.10)
-    lum = func_df[(func_df["assay"] == "Luminex_Cytokine") & (func_df["cell_type"] == "Teff") & (func_df["p_val"] < 0.05)].copy()
-    lum = pd.concat([lum.sort_values("log2fc_MED12_vs_AAVS1").head(7), lum.sort_values("log2fc_MED12_vs_AAVS1").tail(3)]).drop_duplicates("feature")
-    lum = lum.sort_values("log2fc_MED12_vs_AAVS1")
+    features = ["IL-10", "IL-5", "IL-4", "IL-17A", "IL-17F", "IP-10", "MIG/CXCL9"]
+    lum = func_df[(func_df.assay == "Luminex_Cytokine") & (func_df.cell_type == "Teff") &
+                  (func_df.condition == "Stim") & func_df.feature.isin(features)].sort_values("log2fc_MED12_vs_AAVS1")
     yl = np.arange(len(lum))
     lcols = [CRIMSON if v < 0 else TEAL for v in lum["log2fc_MED12_vs_AAVS1"]]
     ax.axvline(0, color=DARK, lw=0.8)
@@ -1068,25 +1074,25 @@ def make_fig6() -> None:
     for yv, r in zip(yl, lum.itertuples()):
         off = -0.18 if r.log2fc_MED12_vs_AAVS1 < 0 else 0.18
         ha_l = "right" if r.log2fc_MED12_vs_AAVS1 < 0 else "left"
-        ax.text(r.log2fc_MED12_vs_AAVS1 + off, yv, f"$p={fmt_p(r.p_val)}$", va="center", ha=ha_l, fontsize=9.5, color=DARK)
+        ax.text(r.log2fc_MED12_vs_AAVS1 + off, yv, f"$q={fmt_p(r.q_paired_donor_within_lineage_state)}$", va="center", ha=ha_l, fontsize=9.5, color=DARK)
     # Inset AICD apoptosis summary
-    aicd = func_df[func_df["assay"] == "AICD_Apoptosis_Pct"].copy()
+    aicd = func_df[(func_df["assay"] == "AICD_Apoptosis_Pct") & func_df.condition.str.startswith("72_")].copy()
     aicd["dose_num"] = aicd["condition"].str.split("_").str[1].astype(float)
     aicd = aicd.sort_values("dose_num")
-    ax_in = ax.inset_axes([0.63, 0.14, 0.34, 0.36])
+    ax_in = fig.add_subplot(panel_b[1])
     ax_in.plot(aicd["dose_num"], aicd["mean_AAVS1"], marker="o", ms=3.5, lw=1.4, color=SLATE, label="AAVS1")
     ax_in.plot(aicd["dose_num"], aicd["mean_MED12_KO"], marker="s", ms=3.5, lw=1.4, color=NAVY, label="MED12 KO")
     ax_in.spines["left"].set_visible(False)
     ax_in.spines["right"].set_visible(True)
     ax_in.yaxis.tick_right()
     ax_in.yaxis.set_label_position("right")
-    ax_in.set_xlabel(r"Dose ($\times$)", fontsize=9.5)
+    ax_in.set_xlabel(r"Restimulation dose ($\times$)", fontsize=9.5)
     ax_in.set_ylabel(r"Casp-3/7$^{+}$ (%)", fontsize=9.5)
     ax_in.tick_params(labelsize=9.0)
     ax_in.set_ylim(0, aicd["mean_AAVS1"].max() * 1.45)
     ax_in.legend(loc="upper left", fontsize=8.8)
-    ax_in.set_title("AICD (4 donors, $p=0.018$)", fontsize=9.4, fontweight="bold")
-    ax.set_xlabel(r"Stimulated cytokine shift ($\log_2$ MED12 KO / AAVS1)")
+    ax_in.set_title("72 h apoptosis", fontsize=9.4)
+    ax.set_xlabel(r"Stimulated cytokine shift ($\Delta\log_2$(pg/mL + 1))")
     ax.grid(True, axis="x")
 
     ax = fig.add_subplot(rows[1])
@@ -1184,9 +1190,9 @@ def make_supp_figs() -> None:
     panel_tag(axes[0], "A")
     axes[0].axhline(0, color=DARK, lw=0.7, ls="--", alpha=0.5)
     axes[0].axvline(0, color=DARK, lw=0.7, ls="--", alpha=0.5)
-    is_rev = (p_clr["Resting_Teff"] > 0.02) & (p_clr["Stimulated_Teff"] < -0.02)
+    is_rev = pd.Series(p_clr.index.isin(m12a.loc[m12a.validated.eq(True), "antibody"]), index=p_clr.index)
     axes[0].scatter(p_clr.loc[~is_rev, "Resting_Teff"], p_clr.loc[~is_rev, "Stimulated_Teff"], s=14, color=LGRAY, alpha=0.8)
-    axes[0].scatter(p_clr.loc[is_rev, "Resting_Teff"], p_clr.loc[is_rev, "Stimulated_Teff"], s=34, color=CRIMSON, label=rf"Reversing ADTs ($n={int(is_rev.sum())}$)")
+    axes[0].scatter(p_clr.loc[is_rev, "Resting_Teff"], p_clr.loc[is_rev, "Stimulated_Teff"], s=34, color=CRIMSON, label=rf"Validated ADTs ($n={int(is_rev.sum())}$)")
     pts_a = [(ab.replace("Hu.", "").replace("_11A8", "").replace("_HIT2", "").replace("TCR.AB", r"TCR$\alpha\beta$"),
               float(p_clr.loc[ab, "Resting_Teff"]), float(p_clr.loc[ab, "Stimulated_Teff"]), CRIMSON if is_rev.loc[ab] else NAVY)
              for ab in ["Hu.CD7", "Hu.CD226_11A8", "Hu.CD272", "Hu.TCR.AB", "Hu.CD25", "Hu.CD82", "Hu.CD38_HIT2", "Hu.CD69", "Hu.CD27"] if ab in p_clr.index]
@@ -1209,7 +1215,7 @@ def make_supp_figs() -> None:
     axes[1].plot(x_line, x_line / np.log(2), color=ORANGE, ls="--", lw=1.2, label=r"Scale line ($1/\ln 2$)")
     axes[1].scatter(dx_clr, dy_dsb, s=18, color=NAVY, alpha=0.75)
     axes[1].text(0.05, 0.94,
-                 rf"CLR & isotype-log$_2$ reversing ADTs: $n = {both_rev}$" + "\n" + rf"($r = {r_cd:.3f}$, scale $\approx 1/\ln 2$)",
+                 rf"Pooled threshold screen: $n = {both_rev}$" + "\n" + rf"($r = {r_cd:.3f}$, scale $\approx 1/\ln 2$)",
                  transform=axes[1].transAxes, va="top", fontsize=9.4, fontweight="bold", color=NAVY)
     axes[1].set_xlabel(r"ADT context shift ($\Delta$ CLR)")
     axes[1].set_ylabel(r"ADT context shift ($\Delta$ isotype-referenced $\log_2$)")
@@ -1270,7 +1276,7 @@ def make_supp_figs() -> None:
     ax2.set_xticks(np.arange(len(cats4)))
     ax2.set_xticklabels([v.rsplit(" ", 1)[0] + " " + v.rsplit(" ", 1)[1] for v in cats4], fontsize=9.8)
     ax2.set_ylim(0, max(vals4) * 1.18)
-    ax2.set_ylabel(r"Differential H3K4 regions ($\mathrm{FDR} < 0.05$)")
+    ax2.set_ylabel(r"Differential H3K4 mark–region rows ($\mathrm{FDR} < 0.05$)")
     ax2.grid(True, axis="y")
 
     save_figure(fig, "figS4-chromatin-pausing")

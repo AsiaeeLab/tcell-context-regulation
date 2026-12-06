@@ -131,13 +131,13 @@ scaff_tbl = pd.DataFrame([
     {"Assay": "MED12 IP-MS SAGA subunits (BFDR<0.05)", "Finding": f"{e5_sum['chromatin']['saga_in_med12_ipms']['n_saga_bfdr_lt_05']} hits"},
     {"Assay": "Stimulated H3K27ac correlation: MED12 vs TAF5L (all 22,730 peaks)", "Finding": f"r = {k27_corr['MED12_Stim_lfc']['TAF5L_Stim_lfc']:.4f}"},
     {"Assay": "Stimulated H3K27ac correlation: MED12 vs MED11 (all 22,730 peaks)", "Finding": f"r = {k27_corr['MED12_Stim_lfc']['MED11_Stim_lfc']:.4f}"},
-    {"Assay": "Differential H3K4me1/2/3 peaks (Rest / Stim): MED12 KO", "Finding": f"{h3k4['n_sig_H3K4_MED12_Teff_Rest']} / {h3k4['n_sig_H3K4_MED12_Teff_Stim']}"},
-    {"Assay": "Differential H3K4me1/2/3 peaks (Rest / Stim): SEL120-34A", "Finding": f"{h3k4['n_sig_H3K4_SEL120_Teff_Rest']} / {h3k4['n_sig_H3K4_SEL120_Teff_Stim']}"},
+    {"Assay": "Significant H3K4 mark–region rows (Rest / Stim): MED12 KO", "Finding": f"{h3k4['n_sig_H3K4_MED12_Teff_Rest']} / {h3k4['n_sig_H3K4_MED12_Teff_Stim']}"},
+    {"Assay": "Significant H3K4 mark–region rows (Rest / Stim): SEL120-34A", "Finding": f"{h3k4['n_sig_H3K4_SEL120_Teff_Rest']} / {h3k4['n_sig_H3K4_SEL120_Teff_Stim']}"},
 ])
 ```
 
 ```{r show-chromatin, fig.height=5.8, fig.width=9.5}
-show_tbl(py$scaff_tbl, caption = "Table 4.1: Structural Mediator scaffolding vs. catalytic CDK8/19 inhibition and H3K27ac concordance.")
+show_tbl(py$scaff_tbl, caption = "Table 4.1: MED12 knockout, kinase inhibition in separate donors, and H3K27ac concordance.")
 show_tbl(py$chrom_df |> mutate(
            across(starts_with("p_"), ~ifelse(is.na(.x), NA_character_, ifelse(.x < 1e-4, formatC(.x, format = "e", digits = 2), as.character(round(.x, 4))))),
            across(where(is.numeric), ~round(.x, 4))
@@ -154,7 +154,7 @@ ggplot(py$mfi_df, aes(x = Hour, y = CD25_MFI, color = Treatment, group = Treatme
 
 **What do we see?**
 
-> Tables 4.1–4.2 and the CD25 time-course plot explain how non-copurifying *MED12* and SAGA core converge via structural scaffolding and shared chromatin templates. In primary T cell *MED12* IP-MS, `0` SAGA subunits co-purify (`BFDR < 0.05`). Instead, Dual-BH $+\to-$ loci are enriched `2.80`-fold (`5.29`-fold for the 25-gene strict panel) for stimulation-gained *MED12* ChIP peaks alongside resting *CXXC1* pre-marking (`>71%`), and display strongly concordant H3K27ac enhancer remodeling between *MED12* and *TAF5L* knockouts ($r = 0.7018$ across all `22,730` peaks; $r = 0.7395$ vs. *MED11*). Simultaneously, *MED12* deletion raises stimulated promoter-proximal RNAPII pausing broadly across all `8,175` aligned genes ($\Delta\log_{10}\mathrm{PI} = +0.1780$ background vs. $+0.1835$ in the 25-gene strict panel, $P = 0.77$; $+0.1653$ Dual-BH $+\to-$), showing a genome-wide rather than locus-selective pausing shift. Conversely, dual catalytic CDK8/19 inhibition (`SEL120-34A`) diverges sharply from *MED12* protein deletion: stimulated CD25 MFI rises above vehicle across 24–96 h (`1.25x`–`2.01x`) instead of dropping (`0.77x`–`0.79x` at 24–48 h before a 144 h rebound), and alters over threefold fewer H3K4me1/2/3 CUT&RUN regions (`1,057` Rest / `2,162` Stim vs. `3,479` / `7,759`).
+> Tables 4.1–4.2 give H3K27ac target coverage, correlations and H3K4 mark–region counts. The CD25 comparisons use separate donors for knockout and inhibitor.
 
 **Decision point:**
 
@@ -198,11 +198,11 @@ ggplot(py$tf_278 |> filter(hto %in% c("Resting_Teff", "Stimulated_Teff")),
 
 **What do we see?**
 
-> Tables 4.3–4.4 and the TF transition plot trace a clear state-dependent transcriptional handoff. In `GSE138767` primary nuclear RNA kinetics (Table 4.3), activation TFs (*IRF4*, *MYC*, *NFKB2*, *STAT5A*) surge to `+3.531` $\log_2\mathrm{FC}$ by `4 h` while mapped 25-gene strict targets rise by `2 h` (`+0.799`), and quiescence TFs (*KLF2*, *FOXO1*, *ETS1*, *TCF7*, *LEF1*, *BACH2*) drop to `-2.449` by `24 h`. In resting Perturb-CITE-seq Teff (Table 4.4), knocking down *KLF2* ($t = +8.665$, $P = 7.5 \times 10^{-15}$), *FOXO1* ($t = +7.818$, $P = 9.5 \times 10^{-13}$), or *MYB* ($t = +7.218$) phenocopies *MED12* resting derepression (`+11.292`). After 48 h stimulation, positive support across those same Dual-BH $+\to-$ targets shifts to stimulated effector TFs led by *IRF2* ($t = -6.997$, $P = 8.6 \times 10^{-11}$), *CBFB* ($t = -5.472$), *KLF13* ($t = -4.948$), *NFKB2* ($t = -4.605$), and *IRF1* (alongside *BATF* in the 5,127-factor genome-scale screen).
+> Tables 4.3–4.4 give state-specific target-set associations for the measured genes. Yang provides unperturbed time courses.
 
 **Decision point:**
 
-> Having connected structural scaffolding and enhancer remodeling to a *KLF2*/*FOXO1* $\to$ *IRF2*/*CBFB*/*BATF* TF relay, we next test unbiased disease/pathway enrichments and four-donor cytokine and apoptosis outcomes.
+> The next analysis measures enrichment and functional readouts.
 
 # Unbiased External Gene-Set Enrichment, Autoimmune Loci & Effector Circuits
 
@@ -266,17 +266,17 @@ p_cur <- ggplot(py$path_disp |> filter(gene_class %in% c("25-gene strict panel",
 
 **What do we see?**
 
-> Tables 4.5–4.7 and Panels A–B anchor coactivator polarity switching directly to human immune disease genetics and effector T cell fate. In unbiased matched-background permutation tests (Table 4.5, Panel A), switching loci enrich strongly in `MSigDB Hallmark IL-2/STAT5 Signaling` (`5.57`-fold in 25-gene strict, `3.73`-fold in 72 concordant, `2.39`-fold in Dual-BH $+\to-$) and in the `GWAS Catalog Autoimmune GWAS Union` across seven traits (`2.97`-fold, `1.98`-fold, and `1.97`-fold). In curated module testing (Table 4.6, Panel B), Dual-BH $+\to-$ loci enrich across TCR feedback checkpoints, cytokine receptors, quiescence/effector TFs, vesicle trafficking, ER-stress proteostasis, and `40.13`-fold across the 16-gene curated autoimmune panel (`10/16` hits, $P = 0.0002$; `66.49`-fold and `5/16` hits in the 25-gene strict panel), whereas Dual-BH $-\to+$ loci show `0/6` module hits ($P = 1.0$). Functionally (Table 4.7), four-donor *MED12* deletion collapses Th2/regulatory/Th17 secretion (`IL-10` `-5.433`, `IL-5` `-4.563`, `IL-4` `-3.221`, `IL-17A` `-1.790`, `IL-17F` `-1.42` $\log_2\mathrm{FC}$) alongside modest `IL-2` reduction (`-0.723`), surges Th1 interferon chemokines (`CXCL10`/`IP-10` `+4.188`, `CXCL9`/`MIG` `+1.347`), and reduces 72 h restimulation-induced apoptosis fourfold from `17.91%` to `4.27%` (donor-paired $P = 0.018$).
+> Tables 4.5–4.7 give exact seven-disease enrichment, donor-adjusted cytokine tests, and distinct caspase percentage-point, caspase ratio and live-cell ratio columns.
 
 **Decision point:**
 
 > All biological, mechanistic, and functional pillars are complete. We now run a deterministic assertion gate to verify 100% numerical identity with the manuscript and write `step04_manuscript_verification.tsv` for `00_index.Rmd`.
 
-# Programmatic End-to-End Manuscript Verification Gate
+# Checks on the generated numerical results
 
 ### Rationale / Thought
 
-To guarantee 100% numerical identity between this chained R Markdown suite and the manuscript (`main.tex`), we run deterministic assertions across all headline metrics propagated from Reports 01 through 04.
+The checks compare report outputs with their expected quantities. Source-text and compiled-manuscript comparisons run separately.
 
 ```{python manuscript-assertions}
 checks = []
@@ -286,15 +286,15 @@ def check(name, cond, detail):
 
 check("Expressed 48 h human genes (excluding PuroR)", step02_metrics["n_48h_human_genes"] == 9853, str(step02_metrics["n_48h_human_genes"]))
 check("Strict unanimous DM (+->- / -->+) human genes", (step02_metrics["strict_p2n_human"], step02_metrics["strict_n2p_human"]) == (72, 42), f"{step02_metrics['strict_p2n_human']} / {step02_metrics['strict_n2p_human']}")
-check("Calibrated |z|>2 (+->- / -->+) counts", (step02_metrics["calib_p2n"], step02_metrics["calib_n2p"]) == (204, 173), f"{step02_metrics['calib_p2n']} / {step02_metrics['calib_n2p']}")
+check("Calibrated |z|>2 feature counts (reciprocal includes PuroR)", (step02_metrics["calib_p2n"], step02_metrics["calib_n2p"]) == (204, 173), f"{step02_metrics['calib_p2n']} / {step02_metrics['calib_n2p']}")
 check("Dual-BH FDR<0.05 (+->- / -->+) human genes", (step02_metrics["fdr_p2n_human"], step02_metrics["fdr_n2p_human"]) == (151, 114), f"{step02_metrics['fdr_p2n_human']} / {step02_metrics['fdr_n2p_human']}")
-check("Exact composite-null directional IUT (+->- / -->+)", (step02_metrics["iut_p2n_human"], step02_metrics["iut_n2p_human"]) == (60, 24), f"{step02_metrics['iut_p2n_human']} / {step02_metrics['iut_n2p_human']}")
+check("Gaussian-tail composite-null directional IUT (+->- / -->+)", (step02_metrics["iut_p2n_human"], step02_metrics["iut_n2p_human"]) == (60, 24), f"{step02_metrics['iut_p2n_human']} / {step02_metrics['iut_n2p_human']}")
 check("State-amplified negative deepening count", step02_metrics["state_amp_neg"] == 62, str(step02_metrics["state_amp_neg"]))
 
 il2ra_stim = step03_ow[(step03_ow["hto"] == "Stimulated_Teff") & (step03_ow["feature"] == "IL2RA")].iloc[0]
 il2ra_atten_pct = (1.0 - float(il2ra_stim["frac_within_state"])) * 100.0
 check("Strictly nested OOF RNA AUROC", abs(step03_metrics["heldout_rna_auroc"] - 0.9959) < 0.0002, f"{step03_metrics['heldout_rna_auroc']:.4f}")
-check("Stimulated IL2RA mRNA attenuation (%)", abs(il2ra_atten_pct - 78.0) < 0.2, f"{il2ra_atten_pct:.1f}% (beta_OW={il2ra_stim['within_state_ow_effect']:.4f}, P={il2ra_stim['p_ow']:.3f})")
+check("Stimulated IL2RA mRNA attenuation (%)", abs(il2ra_atten_pct - 76.6775) < 0.001, f"{il2ra_atten_pct:.1f}% (beta_OW={il2ra_stim['within_state_ow_effect']:.4f}, P={il2ra_stim['p_ow']:.3f})")
 check("H3K27ac MED12 vs TAF5L concordance", abs(k27_corr["MED12_Stim_lfc"]["TAF5L_Stim_lfc"] - 0.7018) < 0.002, f"r = {k27_corr['MED12_Stim_lfc']['TAF5L_Stim_lfc']:.4f}")
 
 auto_fdr = path_df[(path_df["gene_class"] == "fdr_pos_to_neg") & (path_df["module"] == "Curated_Autoimmune_GWAS_Loci")].iloc[0]
@@ -313,7 +313,7 @@ show_tbl(py$verify_tbl, caption = "Table 4.8: Programmatic end-to-end verificati
 
 **What do we see?**
 
-> Table 4.8 confirms `11/11` `PASS` across every chained headline metric: `9,853` expressed human genes (excluding *PuroR*), `72 / 42` strict unanimous switchers, `204 / 173` calibrated $|z|>2$ switchers, `151 / 114` Dual-BH human loci, `60 / 24` exact composite-null directional IUT loci, `62` state-amplified loci, nested OOF RNA `AUROC = 0.9959`, stimulated *IL2RA* mRNA `78.0%` attenuation ($\beta_{\mathrm{OW}} = -0.0267, P = 0.346$), H3K27ac *MED12*–*TAF5L* concordance $r = 0.7018$, curated 16-gene autoimmune enrichment `40.13x` (`10/16`), and MSigDB Hallmark IL-2/STAT5 `5.57x`.
+> The status column reports the numerical assertions executed above.
 
 **Decision point:**
 

@@ -323,6 +323,122 @@ def fetch_promoter_sequences_ucsc(genes_df: pd.DataFrame, pad: int = 1000) -> di
         return dict(ex.map(_one, rows))
 
 
+def guide_and_weight_checks(rob, cache=CACHE):
+    """Rebuild physical-guide and subunit effects against within-donor NT controls."""
+    meta = pd.read_csv(os.path.join(cache, "gw_meta.tsv"), sep="\t")
+    names = np.load(os.path.join(cache, "gw_genes.npy"), allow_pickle=True)
+    indices = pd.Index(names).get_indexer(rob.gene)
+    assert (indices >= 0).all()
+    x = np.load(os.path.join(cache, "gw_cpm.npy"), mmap_mode="r")[:, indices].astype(float)
+    states = ("Rest", "Stim48hr")
+    donors = sorted(meta.donor.unique())
+    cols = ["n_cells", "total_counts"]
+    # Each array is donor x state x gene. Missing guide/donor combinations stay missing.
+    template = np.full((len(donors), 2, len(indices)), np.nan)
+    methods = {k: [] for k in ("equal", "cell_weighted", "count_weighted", "matched_nt")}
+    guides = {}
+    guide_rows = []
+    for sub in ACTIVE_6:
+        sub_effects = {k: template.copy() for k in methods}
+        ids = sorted(meta.loc[meta.grp == sub, "guide_id"].unique())
+        assert len(ids) == 2
+        for g in ids:
+            guides[sub, g] = template.copy()
+        for di, d in enumerate(donors):
+            for si, state in enumerate(states):
+                group = (meta.donor == d) & (meta.cond == state)
+                nt = meta[group & (meta.grp == "NTC")]
+                ko = meta[group & (meta.grp == sub)]
+                if ko.empty:
+                    continue
+                ref = x[nt.index].mean(0)
+                for g, rows in ko.groupby("guide_id"):
+                    guides[sub, g][di, si] = np.log2((x[rows.index].mean(0) + 1) / (ref + 1))
+                for key, weight in zip(("equal", "cell_weighted", "count_weighted"), (None, *cols)):
+                    target = np.average(x[ko.index], axis=0, weights=None if weight is None else ko[weight])
+                    ctrl = np.average(x[nt.index], axis=0, weights=None if weight is None else nt[weight])
+                    sub_effects[key][di, si] = np.log2((target + 1) / (ctrl + 1))
+                # Match on log cell count and log library size within donor/state.
+                nt_cov = np.log1p(nt[cols].to_numpy())
+                from scipy.spatial import cKDTree
+                near = cKDTree(nt_cov).query(np.log1p(ko[cols].to_numpy()), k=25)[1]
+                matched_ref = x[nt.index.to_numpy()[near]].mean(axis=(0, 1))
+                sub_effects["matched_nt"][di, si] = np.log2((x[ko.index].mean(0) + 1) / (matched_ref + 1))
+        for key, effects in sub_effects.items():
+            methods[key].append(effects)
+
+    arms = {}
+    for (sub, guide), eff in guides.items():
+        paired = np.isfinite(eff[:, :, 0]).all(axis=1)
+        arms[sub, guide] = np.nanmean(eff, axis=0)
+        for state_i, state in enumerate(states):
+            frame = pd.DataFrame({"gene": rob.gene, "subunit": sub, "guide_id": guide,
+                                  "state": state, "n_donors": np.isfinite(eff[:, state_i, 0]).sum(),
+                                  "n_paired_donors": paired.sum(), "effect": arms[sub, guide][state_i],
+                                  "paired_effect": eff[paired, state_i].mean(0)})
+            guide_rows.append(frame)
+    pd.concat(guide_rows).to_csv(os.path.join(OUT_DIR, "exp01_physical_guide_effects.tsv"), sep="\t", index=False)
+
+    tests = {k: np.nanmean(v, axis=1) for k, v in methods.items()}
+    tests["every_subunit_donor"] = np.concatenate(methods["equal"], axis=0)
+    tests["all_physical_guides"] = np.stack(list(arms.values()))
+    tests["all_paired_physical_guides"] = np.stack([
+        eff[np.isfinite(eff[:, :, 0]).all(axis=1)].mean(0) for eff in guides.values()])
+    tests["MED12_physical_guides"] = np.stack([a for (s, g), a in arms.items() if s == "MED12"])
+    positions, coverage = [], []
+    with h5py.File(BY_GUIDE, "r") as src:
+        for ordinal, key in enumerate(("guide_1", "guide_2"), start=1):
+            mod = src["mod"][key]
+            obs = read_frame(mod["obs"]).reset_index(drop=True)
+            var = read_frame(mod["var"])
+            # The upstream position analysis has no effect for some candidate genes.
+            column = {str(g): i for i, g in enumerate(var.gene_name)}
+            gene_index = np.array([column.get(g, -1) for g in rob.gene])
+            estimates = []
+            for state, arm in zip(states, ("rest", "stim48")):
+                rows = obs[obs.target_contrast_gene_name.isin(ACTIVE_6) & obs.culture_condition.eq(state)]
+                vec = mod["layers"]["log_fc"][rows.index.to_numpy(), :].mean(axis=0, dtype=float)
+                values = np.where(gene_index >= 0, vec[gene_index], np.nan)
+                np.testing.assert_allclose(values, rob[f"guide{ordinal}_{arm}_mean"], atol=1e-6, equal_nan=True)
+                estimates.append(values)
+                coverage.append(dict(position=ordinal, state=state, n_subunits=len(rows),
+                                     subunits=",".join(sorted(rows.target_contrast_gene_name))))
+            positions.append(estimates)
+    pd.DataFrame(coverage).to_csv(os.path.join(OUT_DIR, "exp01_guide_position_coverage.tsv"), sep="\t", index=False)
+    tests["subunit_averaged_guide_positions"] = np.array(positions)
+    flags = pd.DataFrame({"gene": rob.gene})
+    for key, tensor in tests.items():
+        for tag, sign in (("p2n", 1), ("n2p", -1)):
+            flags[f"{key}_{tag}"] = ((sign * tensor[:, 0] > 0) & (sign * tensor[:, 1] < 0)).all(axis=0)
+    return flags
+
+
+def export_guide_checks():
+    """Enrich the original per-gene tables and tabulate retention of each original set."""
+    def path(name):
+        return os.path.join(OUT_DIR, name + ".tsv")
+    rob = pd.read_csv(path("exp01_donor_and_guide_robustness"), sep="\t")
+    flags = guide_and_weight_checks(rob)
+    for name in ("exp01_donor_and_guide_robustness", "table_S1_reversing_loci_master"):
+        tab = pd.read_csv(path(name), sep="\t", float_precision="round_trip")
+        tab = tab.drop(columns=flags.columns.drop("gene"), errors="ignore").merge(flags, on="gene", validate="one_to_one")
+        tab = tab.rename(columns={"both_guides_flip_p2n": "legacy_subunit_averaged_positions_p2n"})
+        tab.to_csv(path(name), sep="\t", index=False)
+    rows = []
+    for col, label, sign in (("in_strict_25_hist7", "strict25", "p2n"), ("in_strict_active6", "strict72", "p2n"),
+                             ("in_strict_active6_n2p", "strict42", "n2p")):
+        selected = tab[tab[col]]
+        for key in flags.columns:
+            if key.endswith("_" + sign):
+                passed = selected.loc[selected[key], "gene"]
+                rows.append({"original_set": label, "method": key.rsplit("_", 1)[0], "direction": sign,
+                             "retained": len(passed), "denominator": len(selected), "genes": ",".join(sorted(passed))})
+    counts = pd.DataFrame(rows)
+    counts.to_csv(path("exp01_guide_weight_retention"), sep="\t", index=False)
+    return counts.drop(columns="genes").to_dict(orient="records")
+
+
+
 def main() -> None:
     t0 = time.time()
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -385,15 +501,17 @@ def main() -> None:
             ntc_dc_sum[(cond, d)] = mat_dc.sum(axis=0, dtype=np.float64)
 
     payload = {"ntc_dc": ntc_dc, "ntc_dc_sum": ntc_dc_sum, "donors": donors, "nG": nG}
+    # The published 10,000 draws used twenty seeded streams. CPU availability
+    # controls concurrent execution only; changing it must preserve every draw.
+    n_streams = 20
+    per_stream, remainder = divmod(B_SHAM, n_streams)
     batches = []
-    per_b = B_SHAM // nw
-    rem = B_SHAM % nw
-    for wi in range(nw):
-        nb = per_b + (1 if wi < rem else 0)
-        if nb > 0:
-            batches.append((wi, nb, SEED_SHAM + wi * 1009, panel_specs))
+    for index in range(n_streams):
+        n_draws = per_stream + int(index < remainder)
+        if n_draws:
+            batches.append((index, n_draws, SEED_SHAM + index * 1009, panel_specs))
 
-    print(f"[exp01] Running B={B_SHAM} joint full-genome sham draws across {len(batches)} workers...", flush=True)
+    print(f"[exp01] {B_SHAM} joint sham draws, {len(batches)} seed streams, {nw} workers.", flush=True)
     with ProcessPoolExecutor(max_workers=nw, initializer=_init_worker, initargs=(payload,)) as ex:
         results_batches = list(ex.map(_sham_batch_worker, batches))
     print(f"[exp01] Sham null simulation finished in {time.time() - t0:.1f}s", flush=True)
@@ -496,7 +614,7 @@ def main() -> None:
             fdr_hi_dm = bh_fdr(p_hi_dm)
             iut_fdr_dm = np.maximum(fdr_lo_dm, fdr_hi_dm)
 
-            # Exact gene-wise directional Intersection-Union Test (IUT) for composite no-reversal null
+            # Gaussian-calibrated directional Intersection-Union Test (IUT) for composite no-reversal null
             # H0_p2n: mu_rest <= 0 OR mu_stim >= 0  -> p_IUT = max(p_rest^+, p_stim^-)
             p_iut_p2n = np.maximum(stats.norm.sf(z_lo_dm), stats.norm.cdf(z_hi_dm))
             fdr_iut_p2n = bh_fdr(p_iut_p2n)
@@ -864,19 +982,22 @@ def main() -> None:
     s1_active6_strict = s1[s1["in_strict_active6"]]
     summary["robustness_audit"] = {
         "strict_25_hist7_count": int(len(s1_strict25)),
-        "strict_25_both_guides_flip": int(s1_strict25["both_guides_flip_p2n"].sum()),
+        "strict_25_subunit_averaged_guide_positions": int(s1_strict25["both_guides_flip_p2n"].sum()),
         "strict_25_ge3_donors_flip": int((s1_strict25["n_donors_pos_to_neg"] >= 3).sum()),
         "strict_25_all4_donors_flip": int((s1_strict25["n_donors_pos_to_neg"] == 4).sum()),
         "strict_25_r2_same_run_flip": int(((s1_strict25["r2_rest_mean"] > 0) & (s1_strict25["r2_stim48_mean"] < 0)).sum()),
         "strict_25_zero_10mer_seed_hits": int((s1_strict25["n_guides_10mer_seed_hit"] == 0).sum()),
         "strict_active6_count": int(len(s1_active6_strict)),
-        "strict_active6_both_guides_flip": int(s1_active6_strict["both_guides_flip_p2n"].sum()),
+        "strict_active6_subunit_averaged_guide_positions": int(s1_active6_strict["both_guides_flip_p2n"].sum()),
         "strict_active6_ge3_donors_flip": int((s1_active6_strict["n_donors_pos_to_neg"] >= 3).sum()),
         "strict_active6_r2_same_run_flip": int(((s1_active6_strict["r2_rest_mean"] > 0) & (s1_active6_strict["r2_stim48_mean"] < 0)).sum()),
         "strict_active6_zero_10mer_seed_hits": int((s1_active6_strict["n_guides_10mer_seed_hit"] == 0).sum()),
         "guide_library_flags_all_zero": bool((~hz_sub["flag"].astype(bool)).all()),
     }
 
+    from empirical_directional import empirical_directional
+    empirical_directional(CACHE, OUT_DIR, ACTIVE_6)
+    summary["guide_and_weight_retention"] = export_guide_checks()
     with open(os.path.join(OUT_DIR, "exp01_census_summary.json"), "w") as fh:
         json.dump(summary, fh, indent=2)
     print(f"[exp01] Complete in {time.time() - t0:.1f}s -> exp01_census_summary.json & table_S1_reversing_loci_master.tsv", flush=True)

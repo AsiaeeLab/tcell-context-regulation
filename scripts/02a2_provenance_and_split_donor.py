@@ -54,6 +54,9 @@ def export_9853_human_summary() -> dict:
     gw_hum["practical_n2p_sub02"] = gw_hum["in_strict_n2p_42"] & (gw_hum["min_abs_subunit_dm"] >= 0.02)
 
     out_csv = os.path.join(OUT_DIR, "exp01_discovery_9853_human_summary.csv")
+    from pathlib import Path
+    empirical = pd.read_csv(Path(OUT_DIR) / "exp01_empirical_directional_genes.tsv", sep="\t")
+    gw_hum = gw_hum.merge(empirical, on="gene", validate="one_to_one")
     gw_hum.to_csv(out_csv, index=False)
 
     # Also check 8h universe PuroR
@@ -62,6 +65,9 @@ def export_9853_human_summary() -> dict:
     n_8h_human = int((gw_8h["gene"] != "PuroR").sum())
 
     res = {
+        "calibrated_n2p_human": int(((gw_hum.z_lo_dm < -2) & (gw_hum.z_hi_dm > 2)).sum()),
+        "gaussian_iut_tail_model": "Normal one-sided tails of sham-standardized effects",
+        "empirical_iut": pd.read_csv(Path(OUT_DIR) / "exp01_empirical_directional_summary.tsv", sep="\t").to_dict(orient="records"),
         "n_48h_total_features": int(n_total),
         "n_48h_human_genes": int(n_human),
         "n_8h_total_features": int(n_8h_total),
@@ -127,68 +133,57 @@ def export_provenance_table() -> dict:
 
     # 3. Arce 2025 GSE271090 -> GSE278572 Perturb-CITE-seq (2 pooled donors x 8 lanes)
     c278 = pd.read_parquet(os.path.join(CACHE, "gse278572_cells_qc.parquet"))
-    for (hto, lane, sg_target), g in c278.groupby(["hto", "lane", "sg_target"]):
-        if sg_target in ("Non-Targeting", "MED12", "MED11", "MED24", "TAF5L", "USP22", "ATXN7L3", "KLF2", "IRF4", "BATF", "STAT5B"):
-            rows.append({
-                "source_study": "Arce_2025",
-                "superseries": "GSE271090",
-                "accession": "GSE278572",
-                "assay": "PerturbCITEseq_scRNA_ADT",
-                "lineage": "Teff" if "Teff" in hto else "Treg",
-                "condition": "Resting" if "Resting" in hto else "Stimulated_48h",
-                "donor_id": "2_pooled_donors",
-                "lane_or_run": f"lane_{lane}",
-                "perturbation": sg_target,
-                "guide_id": f"{sg_target}_pool",
-                "n_cells": int(len(g)),
-                "notes": "2 human donors pooled prior to 10x capture across 8 technical lanes; 48 h restimulation",
-            })
+    for (hto, lane, target, guide), g in c278.groupby(["hto", "lane", "sg_target", "feature_call"]):
+        rows.append(dict(source_study="Arce_2025", superseries="GSE271090", accession="GSE278572",
+                         assay="PerturbCITEseq_scRNA_ADT", lineage=hto.split("_")[1],
+                         condition=hto.split("_")[0], donor_id="2_pooled_donors", lane_or_run=f"lane_{lane}",
+                         perturbation=target, guide_id=guide, n_cells=len(g),
+                         notes="Two pooled donors in eight technical lanes; stimulated samples at 48 h."))
 
-    # 4. Arce 2025 GSE271090 -> GSE244035 H3K27ac ChIP-seq + Functional 4-donor assays
-    rows.append({
-        "source_study": "Arce_2025",
-        "superseries": "GSE271090",
-        "accession": "GSE244035",
-        "assay": "H3K27ac_CUTnTag_ChIP",
-        "lineage": "CD4_Teff",
-        "condition": "Resting_and_Stimulated",
-        "donor_id": "Arce_ChIP_donors",
-        "lane_or_run": "merged_peaks",
-        "perturbation": "MED12,TAF5L,AAVS1",
-        "guide_id": "RNP",
-        "n_cells": np.nan,
-        "notes": "Mapped peaks, nearest TSS <= 100 kb, shared AAVS1 reference",
-    })
-    rows.append({
-        "source_study": "Arce_2025",
-        "superseries": "GSE271090",
-        "accession": "Arce_2025_SourceData",
-        "assay": "Functional_AICD_and_Cytokine",
-        "lineage": "CD4_Teff",
-        "condition": "Restimulated",
-        "donor_id": "4_donors_x_2_guides",
-        "lane_or_run": "8_wells_nested_in_4_donors",
-        "perturbation": "MED12_vs_AAVS1",
-        "guide_id": "2_guides_per_donor",
-        "n_cells": np.nan,
-        "notes": "Donor-paired n=4 (AICD P=0.018) vs guide-well Welch n=8 (P=0.00032)",
-    })
+    from src.paths import DATA
+    GSE138_MAT = DATA / "gse138767/GSE138767_combined_RNA-seq_counts.csv.gz"
+    GSE244_MAT = DATA / "gse244035/GSE244035_Peak_matrix_total_samples_cutnrun_raw_H3K27ac_combined_peaks_total_5000.csv.gz"
+    ARCE_SUPPL = DATA / "arce-suppl"
+    for sample in pd.read_csv(GSE244_MAT, nrows=0):
+        if "-KO-H3k27ac-" in sample:
+            donor, lineage, state, ko, _, _, batch = sample.split("-")
+            rows.append(dict(source_study="Arce_2025", superseries="GSE271090", accession="GSE244035",
+                             assay="H3K27ac_CUT_and_RUN", lineage=lineage, condition=state, donor_id=donor,
+                             lane_or_run=batch, perturbation=ko, guide_id="RNP", n_cells=np.nan, notes=sample))
+    flow = pd.read_excel(os.path.join(ARCE_SUPPL, "41586_2024_8314_MOESM16_ESM.xlsx"),
+                         sheet_name="Extended_fig9e_IL2RA_SEL120-34A")
+    for (donor, lineage, time, arm), group in flow.groupby(["Donor", "Cell Type", "Time", "Gene"]):
+        rows.append(dict(source_study="Arce_2025", superseries="GSE271090", accession="Arce_2025_SourceData",
+                         assay="CD25_flow_MFI", lineage=lineage, condition=f"{time}h", donor_id=donor,
+                         lane_or_run="Extended_fig9e", perturbation=arm, guide_id=",".join(group.sgrna.dropna().astype(str).unique()),
+                         n_cells=np.nan, notes="Within-arm controls; knockout and inhibitor comparisons use disjoint donors."))
+    s12 = os.path.join(os.path.dirname(ARCE_SUPPL), "arce-moesm3-unzipped", "2023-10-17819C-s3",
+                       "2023-10-17819C-S12_Cytokine_luminex_results.xlsx")
+    lum = pd.read_excel(s12)
+    for (lineage, state, donor, ko, guide), arm in lum.groupby(["Cell_Type", "condition", "Donor", "KO", "guide"]):
+        rows.append(dict(source_study="Arce_2025", superseries="GSE271090", accession="Arce_2025_SourceData",
+                         assay="Luminex_cytokines", lineage=lineage, condition=state, donor_id=str(donor),
+                         lane_or_run="S12", perturbation=ko, guide_id=guide, n_cells=np.nan,
+                         notes=f"{arm.Cytokine.nunique()} measured analytes"))
+    aicd = pd.read_excel(os.path.join(ARCE_SUPPL, "41586_2024_8314_MOESM8_ESM.xlsx"),
+                         sheet_name="Main_fig6b_AICD_apoptosis")
+    for donor, time, dose, ko, guide, stim in aicd[["Donor", "Time", "Dose", "Gene", "sgrna", "Stim"]].itertuples(index=False, name=None):
+        rows.append(dict(source_study="Arce_2025", superseries="GSE271090", accession="Arce_2025_SourceData",
+                         assay="AICD_flow", lineage="Teff", condition=f"{time}h_dose_{dose:g}", donor_id=donor,
+                         lane_or_run="Main_fig6b_AICD_apoptosis", perturbation=ko, guide_id=guide, n_cells=np.nan,
+                         notes=f"{stim}; paired caspase percent and live count from same well"))
 
     # 5. Yang 2020 GSE138767 unperturbed activation time course
-    rows.append({
-        "source_study": "Yang_2020",
-        "superseries": "GSE138767",
-        "accession": "GSE138767",
-        "assay": "Unperturbed_Activation_TimeCourse",
-        "lineage": "CD4_T_naive_memory",
-        "condition": "0h_2h_4h_6h_12h_24h_48h_72h",
-        "donor_id": "Yang_donors",
-        "lane_or_run": "time_course",
-        "perturbation": "None_unperturbed",
-        "guide_id": "None",
-        "n_cells": np.nan,
-        "notes": "Unperturbed physiological activation reference (not a coactivator perturbation)",
-    })
+    header = pd.read_csv(GSE138_MAT, nrows=0)
+    time_labels = {"T0": "0h", "T20": "20min", "T1H": "1h", "T2H": "2h", "T4H": "4h", "T24H": "24h"}
+    samples = [c for c in header if "_RNA_" in c]
+    assert {c.split("_")[0] for c in samples} == set(time_labels)
+    for sample in samples:
+        timepoint, _, pool = sample.split("_")
+        rows.append(dict(source_study="Yang_2020", superseries="GSE138767", accession="GSE138767",
+                         assay="Unperturbed_Activation_TimeCourse", lineage="Primary_CD4_T",
+                         condition=time_labels[timepoint], donor_id="pooled_donors", lane_or_run=pool,
+                         perturbation="None_unperturbed", guide_id="None", n_cells=np.nan, notes=sample))
 
     df_prov = pd.DataFrame(rows)
     df_prov.to_csv(os.path.join(OUT_DIR, "exp01_donor_assay_lane_guide_provenance.tsv"), sep="\t", index=False)
@@ -232,8 +227,8 @@ def split_donor_selection_check() -> dict:
                     lo_d.append(np.log2((X_e[mr_s].mean(axis=0) + 1.0) / (X_e[mr_nt].mean(axis=0) + 1.0)))
                 if ms_s.any() and ms_nt.any():
                     hi_d.append(np.log2((X_e[ms_s].mean(axis=0) + 1.0) / (X_e[ms_nt].mean(axis=0) + 1.0)))
-            E_lo[si] = np.mean(lo_d, axis=0)
-            E_hi[si] = np.mean(hi_d, axis=0)
+            E_lo[si] = np.mean(lo_d, axis=0) if lo_d else np.nan
+            E_hi[si] = np.mean(hi_d, axis=0) if hi_d else np.nan
         return E_lo, E_hi
 
     split_results = []
@@ -266,7 +261,22 @@ def split_donor_selection_check() -> dict:
         k_p2n_h = int(((npos_lo_h == 6) & (npos_hi_h == 0)).sum())
         k_n2p_h = int(((npos_lo_h == 0) & (npos_hi_h == 6)).sum())
 
+        def calls(lo, hi):
+            return ((lo > 0).all(axis=0) & (hi < 0).all(axis=0),
+                    (lo < 0).all(axis=0) & (hi > 0).all(axis=0))
+
+        overlaps = {}
+        for label, panel in (("fixed", ACTIVE_6), ("selected", top6_disc)):
+            ix = [qc_pass_20.index(s) for s in panel]
+            discovery = calls(E_lo_d[ix], E_hi_d[ix])
+            heldout = calls(*donor_panel_effects(held_d, panel))
+            for tag, disc, held in zip(("p2n", "n2p"), discovery, heldout):
+                overlaps[f"{label}_discovery_{tag}"] = int(disc.sum())
+                overlaps[f"{label}_heldout_{tag}"] = int(held.sum())
+                overlaps[f"{label}_overlap_{tag}"] = int((disc & held).sum())
+                overlaps[f"{label}_overlap_genes_{tag}"] = ",".join(sorted(gn[expr_mask][disc & held]))
         split_results.append({
+            **overlaps,
             "discovery_donors": ",".join(disc_d),
             "held_out_donors": ",".join(held_d),
             "top10_overlap_with_declared10": len(set(top10) & set(ACTIVE_6 + ["MED15", "MED23", "USP22", "ATXN7L3"])),
@@ -277,11 +287,15 @@ def split_donor_selection_check() -> dict:
             "disc_vs_held_delta_pearson": r_delta,
         })
     print("[exp01b] Split-donor 2v2 selection check:", json.dumps(split_results, indent=2))
+    pd.DataFrame(split_results).assign(top6_disc=[",".join(r["top6_disc"]) for r in split_results]).to_csv(
+        os.path.join(OUT_DIR, "exp01b_split_donor_validation.tsv"), sep="\t", index=False)
     return {"splits": split_results}
 
 
 def main() -> None:
     hum = export_9853_human_summary()
+    from empirical_directional import panel_search_controls
+    panel_search_controls(CACHE, OUT_DIR, ACTIVE_6)
     prov = export_provenance_table()
     splits = split_donor_selection_check()
     out = {"human_9853_summary": hum, "provenance": prov, "split_donor_selection": splits}

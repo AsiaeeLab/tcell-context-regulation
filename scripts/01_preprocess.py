@@ -278,5 +278,9 @@ def build_gse278572_cache() -> None:
 if __name__ == "__main__":
     nw, cpus, busy = configure_compute(max_self=20, max_machine=58)
     print(f"[compute_guard] busy={busy:.2f}, workers={nw}, cpus={cpus}", flush=True)
+    from src.czi_inputs import build_benchmark, cache_has_required_artifacts
+    czi_dir = DATA_CACHE / "czi-primary-cd4-crispri-v1"
+    if not cache_has_required_artifacts(czi_dir):
+        build_benchmark(DATA / "gwcd4i-upstream/GWCD4i.DE_stats.h5ad", czi_dir, overwrite=czi_dir.exists())
     build_gwcd4i_cache()
     build_gse278572_cache()

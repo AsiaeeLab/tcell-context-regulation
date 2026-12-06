@@ -62,6 +62,8 @@ def build_ensembl_symbol_map() -> str:
     gw_df = pd.DataFrame({"ensembl_id": gw_ids, "symbol": gw_syms})
     merged = pd.concat([gw_df, gex], ignore_index=True).drop_duplicates("ensembl_id")
     out_map = os.path.join(CACHE, "ensembl_to_symbol.tsv")
+    if os.path.exists(out_map) and pd.read_csv(out_map, sep="\t", keep_default_na=False).equals(merged.fillna("").reset_index(drop=True)):
+        return out_map
     merged.to_csv(out_map, sep="\t", index=False)
     return out_map
 
@@ -158,7 +160,9 @@ def analyze_gse276096(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg):
     lcpm_teff = pd.read_csv(os.path.join(OUT_DIR, "exp03a_gse276096_log2cpm_Teff.tsv"), sep="\t")
     lcpm_treg = pd.read_csv(os.path.join(OUT_DIR, "exp03a_gse276096_log2cpm_Treg.tsv"), sep="\t")
 
-    cand_union = sorted(set(strict_25 + strict_a6 + fdr_p2n + fdr_n2p + state_amp_neg + ["IL2RA", "PTPN22", "LAG3", "CD27", "IL2"]))
+    discovery = pd.read_csv(os.path.join(OUT_DIR, "exp01_genomewide_ACTIVE_6_Rest_vs_Stim48hr.tsv"), sep="\t")
+    reciprocal = discovery.loc[(discovery.npos_lo_dm == 0) & (discovery.npos_hi_dm == 6), "gene"].tolist()
+    cand_union = sorted(set(reciprocal + strict_25 + strict_a6 + fdr_p2n + fdr_n2p + state_amp_neg + ["IL2RA", "PTPN22", "LAG3", "CD27", "IL2"]))
     sub = edger[edger["gene"].isin(cand_union)].copy()
 
     # Exact donor counts & per-donor paired contrasts
@@ -181,6 +185,7 @@ def analyze_gse276096(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg):
     sub = sub.merge(d_wide_s, on=["cell_type", "ko", "gene"], how="left")
     sub["in_strict_25"] = sub["gene"].isin(strict_25)
     sub["in_strict_a6"] = sub["gene"].isin(strict_a6)
+    sub["in_strict_a6_n2p"] = sub["gene"].isin(reciprocal)
     sub["in_fdr_p2n"] = sub["gene"].isin(fdr_p2n)
     sub["in_fdr_n2p"] = sub["gene"].isin(fdr_n2p)
     sub["in_state_amp_neg"] = sub["gene"].isin(state_amp_neg)
@@ -262,6 +267,121 @@ def analyze_gse276096(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg):
         "teff_med12_fdr_p2n_tested": int(len(teff_m12_p2n)),
         "teff_med12_fdr_p2n_flip": int(((teff_m12_p2n["logFC_rest"] > 0) & (teff_m12_p2n["logFC_stim"] < 0)).sum()),
     }
+
+
+def validate_surface(df_adt, cache=CACHE):
+    """Teff MED12 directional intersection; NT pairs are compared with the other seven guides."""
+    from itertools import combinations
+    cells = pd.read_parquet(os.path.join(cache, "gse278572_cells_qc.parquet"))
+    mask = cells.hto.isin(["Resting_Teff", "Stimulated_Teff"]) & cells.sg_target.isin(["MED12", "Non-Targeting"])
+    counts = np.load(os.path.join(cache, "gse278572_adt_qc.npy"), mmap_mode="r")[mask]
+    cells = cells[mask].reset_index(drop=True)
+    names = np.load(os.path.join(cache, "gse278572_adt_names.npy"), allow_pickle=True).astype(str)
+    iso = np.char.startswith(names, "Isotype_")
+    log = np.log1p(counts.astype(float))
+    raw = log[:, ~iso]
+    values = np.stack([raw - raw.mean(1, keepdims=True),
+                       (raw - log[:, iso].mean(1, keepdims=True)) / np.log(2),
+                       raw / np.log(2)], axis=1)
+    states = ["Resting_Teff", "Stimulated_Teff"]
+    grouped = {}
+    for (state, lane, guide), rows in cells.groupby(["hto", "lane", "feature_call"]):
+        grouped[state, lane, guide] = (len(rows), values[rows.index].sum(0))
+
+    def contrast(treat, controls):
+        eff = []
+        for state in states:
+            diff, weights = [], []
+            for lane in sorted(cells.lane.unique()):
+                groups = [[grouped[state, lane, g] for g in guides if (state, lane, g) in grouped]
+                          for guides in [treat, controls]]
+                n, m = [sum(k for k, _ in group) for group in groups]
+                if n >= 3 and m >= 10:
+                    target, ref = [sum(v for _, v in group) / size for group, size in zip(groups, (n, m))]
+                    diff.append(target - ref)
+                    weights.append(n*m/(n+m))
+            eff.append(np.average(diff, weights=weights, axis=0))
+        return np.stack(eff)
+
+    def screen(e):
+        return (e[0, 0] > .02) & (e[1, 0] < -.02) & (e[0, 1] > 0) & (e[1, 1] < 0)
+
+    nt = sorted(cells.loc[cells.sg_target == "Non-Targeting", "feature_call"].unique())
+    med = sorted(cells.loc[cells.sg_target == "MED12", "feature_call"].unique())
+    pool = contrast(med, nt)
+    ab = names[~iso]
+    result = pd.DataFrame({"antibody": ab, "pooled_threshold_call": screen(pool)})
+    guides_pass = []
+    for label, e in [("pooled", pool)] + [(g, contrast([g], nt)) for g in med]:
+        for i, state in enumerate(states):
+            for j, metric in enumerate(["clr", "isotype", "uncentered_log2"]):
+                result[f"{label}_{state}_{metric}"] = e[i, j]
+        if label != "pooled":
+            result[label + "_passes_threshold"] = screen(e)
+            guides_pass.append(screen(e))
+    result["both_guides_pass_threshold"] = np.logical_and.reduce(guides_pass)
+    arms = []
+    for i, state in enumerate(states):
+        sub = df_adt[(df_adt.sg_target == "MED12") & (df_adt.hto == state)].set_index("antibody").loc[ab]
+        for j, metric in enumerate(["clr", "dsb"]):
+            np.testing.assert_allclose(sub[metric + "_diff"], pool[i, j], atol=1e-10)
+            p = sub[metric + "_p"].to_numpy() / 2
+            arms.append(np.where((1 if i == 0 else -1) * sub[metric + "_diff"] > 0, p, 1-p))
+    result["directional_iut_p"] = np.maximum.reduce(arms)
+    result["directional_iut_q_130"] = bh_fdr(result.directional_iut_p)
+    result["validated"] = result.both_guides_pass_threshold & (result.directional_iut_q_130 < .05)
+    result.to_csv(os.path.join(OUT_DIR, "exp03_med12_surface_validation.tsv"), sep="\t", index=False)
+    pairs = []
+    for pair in combinations(nt, 2):
+        passed = screen(contrast(pair, sorted(set(nt) - set(pair))))
+        pairs.append({"guide_1": pair[0], "guide_2": pair[1], "n_threshold_calls": int(passed.sum()),
+                      "antibodies": ",".join(ab[passed])})
+    pd.DataFrame(pairs).to_csv(os.path.join(OUT_DIR, "exp03_surface_nt_pairs.tsv"), sep="\t", index=False)
+    columns = ["pooled_threshold_call", "both_guides_pass_threshold", "directional_iut_p", "directional_iut_q_130", "validated"]
+    keys = result.set_index("antibody")
+    attach = (df_adt.sg_target == "MED12") & df_adt.hto.isin(states)
+    for col in columns:
+        df_adt[col] = df_adt.antibody.map(keys[col]).where(attach)
+    summary = {"assay": "Teff; two pooled donors across eight technical lanes",
+               "tested": len(ab), "pooled_threshold_calls": ab[screen(pool)].tolist(),
+               "validated": ab[result.validated].tolist(),
+               "nt_pairs": len(pairs), "nt_pairs_at_least_observed": int(sum(p["n_threshold_calls"] >= screen(pool).sum() for p in pairs)),
+               "clr_isotype_r": {s: float(np.corrcoef(pool[i, 0], pool[i, 1])[0, 1]) for i, s in enumerate(states)}}
+    summary["threshold_pair_false_call_rate"] = summary["nt_pairs_at_least_observed"] / len(pairs)
+    summary["pooled_threshold_receptor_details"] = result.loc[result.pooled_threshold_call, [
+        "antibody", "pooled_Stimulated_Teff_clr", "pooled_Stimulated_Teff_isotype",
+        "pooled_Stimulated_Teff_uncentered_log2", "both_guides_pass_threshold",
+        "directional_iut_q_130", "validated"]].to_dict(orient="records")
+    return df_adt, summary
+
+
+def cas9_directional_validation(gw):
+    donor = pd.read_csv(os.path.join(OUT_DIR, "exp03a_gse276096_donor_contrasts.tsv"), sep="\t")
+    fit = pd.read_csv(os.path.join(OUT_DIR, "exp03a_gse276096_edger_all.tsv"), sep="\t")
+    donor = donor.query("ko == 'MED12' and cell_type == 'Teff'")
+    fit = fit.query("ko == 'MED12' and cell_type == 'Teff'").set_index("gene")
+    frames = []
+    for tag, sign in [("p2n", 1), ("n2p", -1)]:
+        genes = gw.loc[(gw.npos_lo_dm == (6 if sign == 1 else 0)) &
+                       (gw.npos_hi_dm == (0 if sign == 1 else 6)), "gene"]
+        sub = fit.loc[fit.index.isin(genes)].copy()
+        sub["original_set"] = tag
+        sub["reversed"] = (sub.logFC_rest * sign > 0) & (sub.logFC_stim * sign < 0)
+        d = donor[donor.gene.isin(genes)].copy()
+        d["reversed"] = (d.d_rest*sign > 0) & (d.d_stim*sign < 0)
+        sub["n_donors_reversed"] = d.groupby("gene").reversed.sum()
+        p_r = np.where(sign * sub.logFC_rest > 0, sub.PValue_rest/2, 1-sub.PValue_rest/2)
+        p_s = np.where(sign * sub.logFC_stim < 0, sub.PValue_stim/2, 1-sub.PValue_stim/2)
+        sub["directional_iut_p"] = np.maximum(p_r, p_s)
+        sub["directional_iut_q_in_set"] = bh_fdr(sub.directional_iut_p)
+        frames.append(sub)
+    genes = pd.concat(frames)
+    genes.to_csv(os.path.join(OUT_DIR, "exp03_med12_cas9_gene_validation.tsv"), sep="\t")
+    return {tag: {"expressed": len(group), "pooled_reversals": int(group.reversed.sum()),
+                  "all_three_donors": sorted(group.index[group.n_donors_reversed == 3].tolist()),
+                  "directional_bh": int((group.directional_iut_q_in_set < .05).sum())}
+            for tag, group in genes.groupby("original_set")}
+
 
 
 def analyze_gse278572(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg):
@@ -409,6 +529,7 @@ def analyze_gse278572(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg):
     df_rna = pd.DataFrame(rna_rows)
     df_adt = pd.DataFrame(adt_rows)
     df_rna.to_csv(os.path.join(OUT_DIR, "exp03_gse278572_rna_effects.tsv"), sep="\t", index=False)
+    df_adt, surface = validate_surface(df_adt)
     df_adt.to_csv(os.path.join(OUT_DIR, "exp03_gse278572_adt_effects.tsv"), sep="\t", index=False)
 
     # Immediate sanity gate on MED12 Teff IL2RA & Hu.CD25
@@ -516,6 +637,7 @@ def analyze_gse278572(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg):
         "n_cells_qc": int(len(cells)),
         "set_replication_rows": set_rep_rows,
         "key_surface_proteins_clr": adt_piv,
+        "surface_validation": surface,
     }
 
 
@@ -662,6 +784,9 @@ def main() -> None:
 
     res_276 = analyze_gse276096(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg)
     res_278 = analyze_gse278572(strict_25, strict_a6, fdr_p2n, fdr_n2p, state_amp_neg)
+    from module_validation import validate_modules
+    validate_modules(CACHE, OUT_DIR)
+    res_276["strict_gene_validation"] = cas9_directional_validation(gw_a6)
     lin_mod = compute_lineage_and_module_tests(strict_25, strict_a6, fdr_p2n)
 
     summary = {"gse276096": res_276, "gse278572": res_278, "lineage_and_module_tests": lin_mod}

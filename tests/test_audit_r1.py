@@ -51,13 +51,13 @@ def test_table_s2_72set_and_identities():
 
 def test_table_s3_nested_oof_ess_and_lag3():
     s3 = pd.read_csv(_tab("Table_S3_State_Decomposition.tsv"), sep="\t")
-    assert len(s3) == 252
+    assert s3.groupby("activation_score").size().to_dict() == {"RNA": 252, "ADT": 252}
     assert (s3["ess_pert"] > 0).all() and (s3["ess_nt"] > 0).all()
     assert s3["smd_act_after_ow"].abs().max() < 0.03
     ident = s3["within_state_ow_effect"] + s3["compositional_shift"] - s3["total_effect"]
     assert np.max(np.abs(ident)) < 1e-12
     lag3 = s3[(s3["sg_target"] == "MED12") & (s3["hto"] == "Stimulated_Teff") & (s3["layer"] == "RNA") & (s3["feature"] == "LAG3")]
-    assert len(lag3) == 1
+    assert len(lag3) == 2
     assert lag3["total_effect"].iloc[0] > 0.2 and lag3["within_state_ow_effect"].iloc[0] > 0.2
 
 

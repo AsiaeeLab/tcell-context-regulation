@@ -38,9 +38,9 @@ ARCE_SUPPL = str(DATA / "arce-suppl")
 GSE244_MAT = str(DATA / "gse244035/GSE244035_Peak_matrix_total_samples_cutnrun_raw_H3K27ac_combined_peaks_total_5000.csv.gz")
 GSE138_MAT = str(DATA / "gse138767/GSE138767_combined_RNA-seq_counts.csv.gz")
 HARTMAN_TSS = str(DATA / "hartman-offtarget/tss_map.csv")
-CZI_OBS = str(resolve_first(DATA / "czi-primary-cd4-crispri-v1/czi-target-condition-observations.parquet", DATA / "gwcd4i-upstream/czi-target-condition-observations.parquet"))
-CZI_RG = str(resolve_first(DATA / "czi-primary-cd4-crispri-v1/czi-response-genes.parquet", DATA / "gwcd4i-upstream/czi-response-genes.parquet"))
-CZI_H5 = str(resolve_first(DATA / "czi-primary-cd4-crispri-v1/czi-de-matrices.h5", DATA / "gwcd4i-upstream/czi-de-matrices.h5"))
+CZI_OBS = str(resolve_first(DATA_CACHE / "czi-primary-cd4-crispri-v1/czi-target-condition-observations.parquet", DATA / "czi-primary-cd4-crispri-v1/czi-target-condition-observations.parquet", DATA / "gwcd4i-upstream/czi-target-condition-observations.parquet"))
+CZI_RG = str(resolve_first(DATA_CACHE / "czi-primary-cd4-crispri-v1/czi-response-genes.parquet", DATA / "czi-primary-cd4-crispri-v1/czi-response-genes.parquet", DATA / "gwcd4i-upstream/czi-response-genes.parquet"))
+CZI_H5 = str(resolve_first(DATA_CACHE / "czi-primary-cd4-crispri-v1/czi-de-matrices.h5", DATA / "czi-primary-cd4-crispri-v1/czi-de-matrices.h5", DATA / "gwcd4i-upstream/czi-de-matrices.h5"))
 OUT_DIR = str(RESULTS)
 
 
@@ -86,6 +86,8 @@ def analyze_chromatin(cand_sets: dict, expr_genes: list) -> dict:
     peak_ids = df244["Unnamed: 0"].to_numpy()
     peak_mid = ((df244["start"].to_numpy(dtype=np.int64) + df244["end"].to_numpy(dtype=np.int64)) // 2)
     peak_chr = df244["seqnames"].astype(str).to_numpy()
+    nearest_tss_bp = [int(np.min(np.abs(tss_by_chr[ch][0] - mid))) if ch in tss_by_chr else np.nan
+                      for ch, mid in zip(peak_chr, peak_mid)]
     mapped_genes = []
     for pid, ch, mid in zip(peak_ids, peak_chr, peak_mid):
         if pid in id_to_gene:
@@ -136,6 +138,7 @@ def analyze_chromatin(cand_sets: dict, expr_genes: list) -> dict:
         ("Teff", "Stim", "BATF", "TF", ["D1", "D3"]),
     ]
     peak_lfc = pd.DataFrame({"peak_id": peak_ids, "gene": mapped_genes, "seqnames": df244["seqnames"], "start": df244["start"], "end": df244["end"]})
+    donor_lfc = {}
     for ct, st, ko, batch, dnrs in contrasts:
         diffs = []
         for dn in dnrs:
@@ -143,6 +146,7 @@ def analyze_chromatin(cand_sets: dict, expr_genes: list) -> dict:
             c_ctrl = f"{dn}-{ct}-{st}-AAVS1-KO-H3k27ac-{batch}"
             if c_ko in lcpm_df.columns and c_ctrl in lcpm_df.columns:
                 diffs.append(lcpm_df[c_ko].to_numpy() - lcpm_df[c_ctrl].to_numpy())
+        donor_lfc[ko, st] = diffs
         peak_lfc[f"{ko}_{st}_lfc"] = np.mean(diffs, axis=0)
 
     # Also compute stimulation gain in AAVS1 control (Stim - Resting)
@@ -226,6 +230,9 @@ def analyze_chromatin(cand_sets: dict, expr_genes: list) -> dict:
         row = {
             "gene_class": cname,
             "n_genes": n_g,
+            "n_mapped_H3K27ac_genes": len(sub_k),
+            "r_H3K27ac_gene_means": sub_k.MED12_Stim_lfc.corr(sub_k.TAF5L_Stim_lfc),
+            "n_mapped_peak_rows": int(valid_pk.gene.isin(gset).sum()),
             "frac_MED12_ChIP_Rest": mr / max(1, n_g),
             "OR_MED12_Rest": float(or_mr),
             "p_MED12_Rest": float(p_mr),
@@ -262,6 +269,7 @@ def analyze_chromatin(cand_sets: dict, expr_genes: list) -> dict:
     # 5. SEL120-34A CDK8/19 enzymatic inhibitor vs MED12 KO (MOESM16 Extended_fig9e + S10 H3K4)
     m16e = pd.read_excel(os.path.join(ARCE_SUPPL, "41586_2024_8314_MOESM16_ESM.xlsx"), sheet_name="Extended_fig9e_IL2RA_SEL120-34A")
     sel_teff = m16e[m16e["Cell Type"] == "Teff"].groupby(["Time", "Gene"])["CD4+ CD25 MFI"].mean().unstack()
+    donor_sets = {str(k): sorted(g.Donor.unique().tolist()) for k, g in m16e[m16e["Cell Type"] == "Teff"].groupby("Gene")}
     sel_summary = sel_teff.to_dict() if len(sel_teff) else {}
 
     s10_h3k4_med = pd.read_excel(os.path.join(MOESM_DIR, "2023-10-17819C-S10_CUTXRUN_differential_regions.xlsx"), sheet_name="H3K4_MED12_vs_AAVS1")
@@ -284,6 +292,14 @@ def analyze_chromatin(cand_sets: dict, expr_genes: list) -> dict:
     }
 
     return {
+        "n_raw_peaks": len(peak_lfc),
+        "n_mapped_peaks": len(valid_pk),
+        "n_peak_midpoints_lt_1kb_tss": int(np.sum(np.asarray(nearest_tss_bp) < 1000)),
+        "n_peak_midpoints_le_1kb_tss": int(np.sum(np.asarray(nearest_tss_bp) <= 1000)),
+        "cross_donor_MED12_TAF5L_peak_r": [float(np.corrcoef(donor_lfc["MED12", "Stim"][i],
+                                                            donor_lfc["TAF5L", "Stim"][1-i])[0, 1]) for i in (0, 1)],
+        "cd25_donor_ids_by_arm": donor_sets,
+        "cd25_donors_in_both_comparisons": sorted(set(donor_sets["MED12"]) & set(donor_sets["SEL120"])),
         "k27_corr_all_peaks_stim": k27_corr_all_peaks,
         "k27_corr_fdr_p2n_peaks_stim": k27_corr_rev_peaks,
         "sel120_vs_med12_cd25_mfi_teff": sel_summary,
@@ -333,6 +349,25 @@ def analyze_kinetics_gse138767(cand_sets: dict) -> dict:
         "activation_tf_mean_lfc_vs_0h": {tp: float(kin.loc[act_tfs, f"lfc_{tp}_vs_0h"].mean()) for tp, _ in timepoints[1:]},
         "strict25_mean_lfc_vs_0h": {tp: float(kin.loc[s25, f"lfc_{tp}_vs_0h"].mean()) for tp, _ in timepoints[1:]},
     }
+
+
+def export_tf_guide_effects(target_genes):
+    from scipy import sparse
+    cells = pd.read_parquet(os.path.join(CACHE, "gse278572_cells_qc.parquet"))
+    genes = np.load(os.path.join(CACHE, "gse278572_gex_genes.npy"), allow_pickle=True)
+    use = cells.hto.str.endswith("Teff") & cells.sg_target.isin(["KLF2", "FOXO1", "IRF2", "CBFB", "BATF", "Non-Targeting"])
+    cells = cells[use].copy()
+    selected = np.isin(genes, target_genes)
+    counts = sparse.load_npz(os.path.join(CACHE, "gse278572_gex_qc.npz"))[use.to_numpy()][:, selected].toarray()
+    cells["set_mean"] = np.log2(1 + counts / cells.gex_umi.to_numpy()[:, None] * 1e4).mean(axis=1)
+    rows = []
+    for state, group in cells.groupby("hto"):
+        ctrl = group[group.sg_target == "Non-Targeting"].groupby("lane").set_mean.agg(["mean", "size"])
+        for (tf, guide), g in group[group.sg_target != "Non-Targeting"].groupby(["sg_target", "feature_call"]):
+            tr = g.groupby("lane").set_mean.agg(["mean", "size"]).join(ctrl, lsuffix="_t", rsuffix="_c", how="inner")
+            effect = np.average(tr.mean_t - tr.mean_c, weights=1/(1/tr.size_t + 1/tr.size_c))
+            rows.append(dict(hto=state, tf=tf, guide=guide, effect=effect, measured_genes=selected.sum()))
+    pd.DataFrame(rows).to_csv(os.path.join(OUT_DIR, "exp05_tf_physical_guides.tsv"), sep="\t", index=False)
 
 
 def analyze_tf_relay(cand_sets: dict) -> dict:
@@ -472,6 +507,7 @@ def analyze_tf_relay(cand_sets: dict) -> dict:
                 "p_strict25": float(p_25),
                 "mean_lfc_fdr_p2n": float(p2n_df["log2fc_cp10k"].mean()),
                 "t_fdr_p2n": float(t_p2n),
+                "n_measured_fdr_p2n": len(p2n_df),
                 "p_fdr_p2n": float(p_p2n),
                 "mean_lfc_state_amp_neg": float(amp_df["log2fc_cp10k"].mean()) if len(amp_df) else np.nan,
             })
@@ -481,6 +517,8 @@ def analyze_tf_relay(cand_sets: dict) -> dict:
         m = df_c278["hto"] == hto_v
         df_c278.loc[m, "fdr_p2n"] = bh_fdr(df_c278.loc[m, "p_fdr_p2n"].to_numpy())
     df_c278.to_csv(os.path.join(OUT_DIR, "exp05_tf_relay_citeseq_20tfs.tsv"), sep="\t", index=False)
+
+    export_tf_guide_effects(cand_sets["fdr_p2n"])
 
     # Top Rest derepressors and top Stim48hr attenuators among TFs + regulators
     rest_top = df_all_regs[df_all_regs["condition"] == "Rest"].sort_values("t_fdr_p2n_vs_bg", ascending=False).head(15)

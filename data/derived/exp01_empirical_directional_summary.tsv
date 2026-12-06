@@ -1,0 +1,5 @@
+draws	seed	tested	bh_denominator	direction	discoveries	strict_overlap
+10000	83924	9853	9853	p2n	42	27
+10000	83924	9853	9853	n2p	0	0
+100000	43027	376	9853	p2n	46	27
+100000	43027	376	9853	n2p	13	7

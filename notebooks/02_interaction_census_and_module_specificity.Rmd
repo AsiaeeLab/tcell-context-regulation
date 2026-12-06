@@ -160,7 +160,7 @@ iut_tbl = pd.DataFrame([
     {"Audit_Metric": "Expressed human genes at 48 h (excluding PuroR)", "Count": hsum["n_48h_human_genes"], "Notes": f"{hsum['n_48h_total_features']} total features with PuroR"},
     {"Audit_Metric": "Strict unanimous DM (+->- / -->+) human genes", "Count": f"{hsum['strict_p2n_human']} / {hsum['strict_n2p_human']}", "Notes": "PuroR absent from both sets"},
     {"Audit_Metric": "Dual-BH FDR<0.05 (+->- / -->+) human genes", "Count": f"{hsum['fdr_p2n_human']} / {hsum['fdr_n2p_human']}", "Notes": "PuroR absent from both sets"},
-    {"Audit_Metric": "Exact composite-null directional IUT FDR<0.05 (+->- / -->+)", "Count": f"{hsum['iut_composite_fdr05_p2n_human']} / {hsum['iut_composite_fdr05_n2p_human']}", "Notes": f"{hsum['iut_composite_fdr05_p2n_strict72_overlap']}/72 and {hsum['iut_composite_fdr05_n2p_strict42_overlap']}/42 overlap strict sets"},
+    {"Audit_Metric": "Gaussian-tail directional IUT FDR<0.05 (+->- / -->+)", "Count": f"{hsum['iut_composite_fdr05_p2n_human']} / {hsum['iut_composite_fdr05_n2p_human']}", "Notes": f"{hsum['iut_composite_fdr05_p2n_strict72_overlap']}/72 and {hsum['iut_composite_fdr05_n2p_strict42_overlap']}/42 overlap strict sets"},
     {"Audit_Metric": "Practical panel-mean magnitude floor |beta|>=0.05 (+->- / -->+)", "Count": f"{hsum['practical_p2n_panel05']}/72 / {hsum['practical_n2p_panel05']}/42", "Notes": f"All-subunit >=0.02: {hsum['practical_p2n_sub02']}/72 and {hsum['practical_n2p_sub02']}/42"},
 ])
 
@@ -171,7 +171,7 @@ sham_plot_df = census_tbl[(census_tbl["Panel"] == "Core 6-subunit axis") & (cens
 ```{r show-census, fig.height=6.2, fig.width=10}
 show_tbl(py$census_tbl |> mutate(across(c(E_Kb, q99_Kb, P_emp), ~round(.x, 4))),
          caption = "Table 2.1: Joint full-genome sham-calibrated census across 6-core and 7-subunit panels (B=10,000).")
-show_tbl(py$iut_tbl, caption = "Table 2.2: Human-gene scope (9,853 excluding PuroR), exact composite-null directional IUT, and practical magnitude floors.")
+show_tbl(py$iut_tbl, caption = "Table 2.2: Human-gene scope (9,853 excluding PuroR), Gaussian-tail composite-null directional IUT, and practical magnitude floors.")
 
 p_sc <- ggplot(py$scatter_48, aes(x = sgnE_lo_dm, y = sgnE_hi_dm, color = Class)) +
   geom_hline(yintercept = 0, linetype = "dashed", color = "grey60") +
@@ -197,11 +197,11 @@ p_sh <- ggplot(py$sham_plot_df, aes(x = reorder(Criterion, K_obs), y = K_obs)) +
 
 **What do we see?**
 
-> Tables 2.1–2.2 and Panels A–B establish broad, bidirectional sign reversal across the six-subunit core reversing axis (`MED12`, `CCNC`, `TADA1`, `TAF6L`, `SUPT20H`, `SGF29`). Across `9,853` expressed human genes (`9,854` total features including *PuroR*) at 48 h, all six core subunits invert polarity unanimously across `72` stringently concordant $+\to-$ human targets ($E[K_b] = 1.84$, 99th percentile `7.0`, sham max `21`, $P_{\mathrm{emp}} = 1.0 \times 10^{-4}$) and `42` repression-to-activation ($-\to+$) human switchers ($E[K_b] = 2.48$, 99th percentile `8.0`, sham max `18` [24 in pooled/full], $P_{\mathrm{emp}} = 1.0 \times 10^{-4}$). Broader calibrated $|z| > 2$ thresholding identifies `204` $+\to-$ loci ($E[K_b] = 4.09$, `49.9`-fold excess) and `173` $-\to+$ loci ($E[K_b] = 4.08$, `42.4`-fold excess, both $P_{\mathrm{emp}} = 1.0 \times 10^{-4}$), while Dual-BH ($\mathrm{FDR} < 0.05$ in each arm) yields `151` $+\to-$ and `114` $-\to+$ human genes (*PuroR* is absent from all strict and Dual-BH human sets). Under an exact composite-null directional IUT controlling against any no-reversal hypothesis (Table 2.2), `60` human genes pass $+\to-$ ($\mathrm{FDR}<0.05$; `34/72` strict overlap) and `24` pass $-\to+$ (`13/42` strict overlap), and imposing a practical panel-mean magnitude floor ($|\hat{\beta}_{\mathrm{panel}}| \ge 0.05$) retains `72/72` (`100%`) of $+\to-$ and `40/42` (`95%`) of $-\to+$ strict targets. Early switching already appears by 8 h (`16` strict $+\to-$ loci, $E[K_b] = 1.90$, $P_{\mathrm{emp}} = 2.0 \times 10^{-4}$), adding paralog-buffered *CDK8* shrinks the strict consensus threefold (`25` pooled / `24` donor-matched), and `62` loci exhibit same-sign negative deepening ($E[K_b] = 0.014$, led by *CD27*).
+> The joint-null table counts features, including PuroR in the calibrated reciprocal count. The two normal-tail directional tests and the empirical-tail sensitivity have separate discovery counts.
 
 **Decision point:**
 
-> Because observed counts exceed the maximum of $B = 10{,}000$ joint sham draws across every tier and survive exact composite-null directional IUT and magnitude floors, shared-control covariance cannot explain the signal. Next, we test whether donor overfitting, single-guide imbalance, run batching, or promoter off-target seeds could drive these calls.
+> The sham P values and maxima appear alongside the observed counts for each panel and timepoint.
 
 # Split-Donor Validation, Guide/Run Consistency & Promoter-Seed Audit
 
@@ -214,13 +214,16 @@ ra = e1_sum["robustness_audit"]
 rob_df = pd.read_csv(resolve_res("exp01_donor_and_guide_robustness.tsv"), sep="\t")
 split_df = pd.DataFrame(e1b["split_donor_selection"]["splits"])[[
     "discovery_donors", "held_out_donors", "disc_vs_held_delta_pearson",
-    "held_out_ACTIVE6_strict_p2n", "held_out_ACTIVE6_strict_n2p"
+    "fixed_overlap_p2n", "fixed_overlap_n2p", "top6_overlap_with_ACTIVE6", "selected_overlap_p2n"
 ]]
 
 rob_summary = pd.DataFrame([
     {"Technical_Check": "Guide-position panel-mean concordance",
-     "72_Concordant_Targets": f"{ra['strict_active6_both_guides_flip']} / 72",
-     "25_Gene_Strict_Panel": f"{ra['strict_25_both_guides_flip']} / 25"},
+     "72_Concordant_Targets": f"{ra['strict_active6_subunit_averaged_guide_positions']} / 72",
+     "25_Gene_Strict_Panel": f"{ra['strict_25_subunit_averaged_guide_positions']} / 25"},
+    {"Technical_Check": "Both physical guides of every subunit",
+     "72_Concordant_Targets": f"{sum(rob_df.all_physical_guides_p2n & rob_df.equal_p2n)} / 72",
+     "25_Gene_Strict_Panel": str(next(r["retained"] for r in e1_sum["guide_and_weight_retention"] if r["method"]=="all_physical_guides" and r["original_set"]=="strict25")) + " / 25"},
     {"Technical_Check": "Consistent polarity across >=3 of 4 donors",
      "72_Concordant_Targets": f"{ra['strict_active6_ge3_donors_flip']} / 72",
      "25_Gene_Strict_Panel": f"{ra['strict_25_ge3_donors_flip']} / 25 ({ra['strict_25_all4_donors_flip']}/25 in 4/4)"},
@@ -248,7 +251,7 @@ show_tbl(py$anchors_rob |> mutate(across(where(is.numeric), ~round(.x, 3))),
 
 **What do we see?**
 
-> Tables 2.3–2.5 confirm that reversal survives every technical stress test. Across panel means (Table 2.3), both guide positions flip polarity in `70/72` (`97%`) concordant targets and `25/25` (`100%`) of the 25-gene strict panel; `71/72` (`99%`) and `24/25` (`96%`; `18/25` in all `4/4` donors) flip in $\ge 3$ of `4` donors; `68/72` (`94%`) and `24/25` (`96%`) hold across the two matched-run donors (`CE0006864`, `CE0008678`) processed in identical `CD4i_R2` runs; and `66/72` (`92%`) and `21/25` (`84%`) carry zero Hartman 10-mer promoter seed matches across the nine-target panel. Across all six balanced 2-versus-2 donor splits (Table 2.4), discovery-versus-held-out genome-wide context shifts correlate tightly ($r = 0.633\text{--}0.705$), recovering `26`–`58` strict $+\to-$ and `11`–`85` strict $-\to+$ loci in held-out donors. Table 2.5 illustrates exact 4-donor concordance at anchor loci (`IL2RA`, `PTPN22`, `SLA`, `MICAL2`, `NCOA3`) in contrast to unidirectional `CD27`.
+> Guide-position means, physical-guide checks, continuous donor correlations and held-out gene intersections are reported separately in Tables 2.3–2.5.
 
 **Decision point:**
 
@@ -335,7 +338,7 @@ p_grad <- ggplot(py$teff_grad, aes(x = mean_int_fdr_p2n, y = reorder(ko, -mean_i
 
 **Decision point:**
 
-> Having pinned polarity switching to structural Mediator kinase and SAGA core scaffolding—and exported `step02_reversing_loci.tsv` and `step02_census_metrics.json` to `DERIVED_DIR`—we move to [03. Multi-Cohort Replication & Activation-Score State Decomposition](03_replication_and_activation_state_decomposition.html) to test out-of-cohort knockout and single-cell surface protein replication and separate global activation lag from persistent within-state control.
+> Report 03 follows the discovery gene sets into the Cas9 and CITE cohorts.
 
 ---
 [← 01. Data Loading & QC](01_data_loading_and_qc.html) | [00. Master Index](00_index.html) | [Next: 03. Replication & State Decomposition →](03_replication_and_activation_state_decomposition.html)

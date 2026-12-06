@@ -89,15 +89,34 @@ verify_tbl = pd.read_csv(v_path, sep="\t") if v_path.exists() else pd.DataFrame(
 
 # Executive Summary
 
-**Bottom line: Perturbing structural Mediator kinase (*MED12*, *CCNC*) and SAGA core/HAT (*TADA1*, *TAF6L*, *SUPT20H*, shared SAGA/ATAC *SGF29*, and *TAF5L*) subunits induces a broad, bidirectional context-gated sign reversal across primary human CD4+ T cells—elevating targets in quiescence yet lowering them after 48 h T cell receptor stimulation—that replicates across arrayed Cas9 knockouts and single-cell Perturb-CITE-seq surface receptors, separates activation-coupled *IL2RA* attenuation (`78.0%`) from persistent within-state checkpoint control (*PTPN22*, *SLA*, *MICAL2*, *NCOA3*, BTLA), and links concordant enhancer remodeling ($r = 0.702$) and a state-specific TF relay to autoimmune risk genes, cytokine polarization, and fourfold apoptosis resistance.**
+```{python quantitative-summary, include=FALSE}
+def result_table(name):
+    return pd.read_csv(RES_ROOT / (name + ".tsv"), sep="\t")
 
-| Analytical Pillar | Cohort & Scope | Headline Estimate | Takeaway |
-|---|---|---|---|
-| **1. Joint Sham Census** | Zhu Perturb-seq (`GSE314342`; `9,853` human genes + `PuroR`, $B = 10{,}000$ shams) | `72` strict $+\to-$ ($E[K_b]=1.84$) & `42` $-\to+$ ($E[K_b]=2.48$); `204`/`173` calibrated $|z|>2$; `151`/`114` Dual-BH; `60`/`24` exact directional IUT ($P_{\mathrm{emp}} = 10^{-4}$) | Bidirectional coactivator switching spans hundreds of human loci |
-| **2. Complex Specificity** | `21` subunits across `7` complexes; $B = 20{,}000$ permutations | Within-core $r = 0.454$; Mediator kinase $\Delta_{25} = -0.697$ ($P=10^{-4}$), SAGA core $\Delta_{25} = -0.627$ ($P=5\times 10^{-5}$); Cas9 *MED12* $>$ *MED31* $>$ ... $\gg$ *MED24* | Localized strictly to structural Mediator kinase & SAGA core |
-| **3. Multi-Cohort & Surface Replication** | Arce Cas9 KO (`GSE276096`) & Perturb-CITE-seq (`GSE278572`, `133,149` singlets) | Cas9 *MED12* KO $\Delta = -0.471$ (`13/25` flips); CITE-seq *MED12* $\Delta = -0.327$, *TAF5L* $\Delta = -0.058$; `5` dual-metric surface ADTs (CD7, CD226, BTLA, TCR$\alpha\beta$, CD48) | Replicates across complete knockout & single-cell surface protein |
-| **4. State Decomposition ($S_{\mathrm{RNA}}$)** | Perturb-CITE-seq Teff (nested OOF `AUROC = 0.9959`, Jaccard `0.835`, `|SMD| <= 0.010`) | Stimulated *IL2RA* mRNA `78.0%` attenuated ($\beta_{\mathrm{OW}} = -0.0267, P=0.346$); *MICAL2* `-0.3666`, *NCOA3* `-0.0941`, *SLA* `-0.0876`, *PTPN22* `-0.0449`, BTLA `-0.0816` retained | Separates global activation lag from persistent checkpoint control |
-| **5. Chromatin, TF Relay & Circuits** | `22,730` H3K27ac peaks, `8,175` RNAPII PI genes, `SEL120-34A`, `GSE138767`, Luminex/AICD | H3K27ac *MED12*–*TAF5L* $r = 0.702$ (`0` IP-MS hits); Hallmark IL-2/STAT5 `5.57x`, GWAS `2.97x`, curated `40.1x`; *IL-10* `-5.43`, *CXCL10* `+4.19`, `4.2x` AICD resistance ($P=0.018$) | Links structural scaffolding & TF handoff to autoimmune risk & survival |
+guide = result_table("exp01_guide_weight_retention")
+keep = guide[guide.method == "all_physical_guides"].set_index("original_set").retained
+split = result_table("exp01b_split_donor_validation")
+surface = result_table("exp03_med12_surface_validation")
+nt = result_table("exp03_surface_nt_pairs")
+rna, adt = (result_table(name).query("sg_target == 'MED12' and hto == 'Stimulated_Teff' and feature == 'IL2RA'").iloc[0]
+            for name in ["exp04_citeseq_oob_decomposition", "exp04_adt_score_decomposition"])
+chrom = result_table("exp05_chromatin_peaks_by_class").set_index("gene_class").loc["fdr_pos_to_neg"]
+death = result_table("exp06_arce_cytokine_aicd").query("condition == '72_2.5'").iloc[0]
+summary_rows = [
+    ("Both physical guides for every subunit", f"{keep.strict72}/72 forward and {keep.strict42}/42 reciprocal genes"),
+    ("Fixed-panel donor intersections", ", ".join(map(str, split.fixed_overlap_p2n[:3])) + " forward genes"),
+    ("Surface proteins passing both guides and directional BH", ", ".join(surface.loc[surface.validated, "antibody"])),
+    ("Non-targeting guide pairs producing at least five threshold calls", f"{(nt.n_threshold_calls >= 5).sum()}/{len(nt)}"),
+    ("Stimulated IL2RA attenuation", f"RNA score {rna.attenuation_percent:.2f}% and ADT score {adt.attenuation_percent:.2f}%"),
+    ("H3K27ac target coverage", f"{int(chrom.n_mapped_H3K27ac_genes)}/{int(chrom.n_genes)} mapped genes"),
+    ("Top-dose 72 h caspase and live-cell outcomes", f"{death.caspase_difference_pp:.2f} percentage points; {death.live_count_ratio_MED12_over_AAVS1:.2f}× live-cell count"),
+]
+summary_table = pd.DataFrame(summary_rows, columns=["Measurement", "Estimate"])
+```
+
+```{r executive-estimates}
+show_tbl(py$summary_table, caption = "Quantitative checks across discovery, replication, activation matching and functional assays.")
+```
 
 # Biological Question & Mathematical Formulation
 
@@ -119,7 +138,7 @@ $$\mathrm{sgnE}_{c,g} = \frac{1}{M}\sum_{s \in \mathcal{S}_M} \bar{\mathrm{lfc}}
 
 A gene exhibits **positive-to-negative ($+\to-$) sign reversal** when coactivator depletion elevates its expression in resting T cells ($\mathrm{sgnE}_{\mathrm{Rest}, g} > 0$) yet reduces it after stimulation ($\mathrm{sgnE}_{\mathrm{Stim}, g} < 0$), and **repression-to-activation ($-\to+$) reversal** under the opposite polarity.
 
-**2. Joint full-genome non-targeting sham calibration and exact composite-null directional IUT.** Because resting and stimulated contrasts share the same `NTC` cell pool and donor weights, marginal two-arm tests inflate false-positive intersections. For sham draw $b \in \{1, \dots, B\}$ ($B = 10{,}000$), we partition `NTC` guides simultaneously within each donor and condition matching exact subunit guide/cell counts (reusing the same resting sham draw across 8 h and 48 h contrasts), yielding empirical null mean $\mu_{c,g}^{\mathrm{sham}}$ and standard deviation $\sigma_{c,g}^{\mathrm{sham}}$ that preserve cross-gene and cross-arm covariance:
+**2. Joint full-genome non-targeting sham calibration and composite-null directional IUT.** Because resting and stimulated contrasts share the same `NTC` cell pool and donor weights, marginal two-arm tests inflate false-positive intersections. For sham draw $b \in \{1, \dots, B\}$ ($B = 10{,}000$), we partition `NTC` guides simultaneously within each donor and condition matching exact subunit guide/cell counts (reusing the same resting sham draw across 8 h and 48 h contrasts), yielding empirical null mean $\mu_{c,g}^{\mathrm{sham}}$ and standard deviation $\sigma_{c,g}^{\mathrm{sham}}$ that preserve cross-gene and cross-arm covariance:
 
 $$z_{c,g} = \frac{\mathrm{sgnE}_{c,g} - \mu_{c,g}^{\mathrm{sham}}}{\sigma_{c,g}^{\mathrm{sham}}}, \qquad P_{\mathrm{emp}} = \frac{1 + \sum_{b=1}^B \mathbf{1}\{K_b \ge K_{\mathrm{obs}}\}}{B + 1}.$$
 
@@ -165,7 +184,7 @@ Each numbered report reads the clean intermediate artifacts saved by the previou
 
 ```{r show-index-verification}
 if (nrow(py$verify_tbl) > 0) {
-  show_tbl(py$verify_tbl, caption = "Table 0.1: Live verification checks propagated from Report 04 confirming exact manuscript agreement.")
+  show_tbl(py$verify_tbl, caption = "Table 0.1: Live verification checks propagated from Report 04 for the quantitative outputs.")
 } else {
   cat("Run Reports 01 through 04 first to populate step04_manuscript_verification.tsv.\n")
 }

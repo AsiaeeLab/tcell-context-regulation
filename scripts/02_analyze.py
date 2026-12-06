@@ -17,9 +17,9 @@ def main() -> None:
 
     steps = [
         "scripts/02a_calibrated_census.py",
-        "scripts/02a2_provenance_and_split_donor.py",
         "scripts/02b_complex_architecture.py",
         "scripts/02c_replication.py",
+        "scripts/02a2_provenance_and_split_donor.py",
         "scripts/02d_trajectory_ow.py",
         "scripts/02e_chromatin_tf_relay.py",
         "scripts/02f_circuits_gwas.py",
